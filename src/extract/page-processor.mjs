@@ -11,13 +11,14 @@ import { buildPageProfile, classifyRegionKind, decidePageRouting, getTargetImage
 import { detectTables, extractStructTables, normalizeTableRows } from './tables.mjs';
 import { buildTextBlocks, findCaptionForImage, normalizeLooseText } from './text.mjs';
 import { findFractionRegions, findVectorRegions, MAX_VECTOR_REGIONS } from './vector-regions.mjs';
+import { recoverVectorTable } from './vector-table.mjs';
 
 const MIN_OCR_RESOLUTION_RETRY_SCALE = 1.25;
 
 function buildRuntimeRenderNotice(kind) {
     return `(${kind} unavailable in the current runtime)`;
 }
-export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
+export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, readTableEvidence, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
     const {
         allowImageRendering = true,
         allowOcr = true,
@@ -272,7 +273,10 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
         } else {
             const equationItems = new Set(bodyItems.filter(({ bbox }) => bbox && fractions.some(box =>
                 bbox.x >= box.x && bbox.x + bbox.width <= box.x + box.width && bbox.y >= box.y && bbox.y + bbox.height <= box.y + box.height)));
-            ({ tables, nonTableItems, spreadBoundary } = detectTables(equationItems.size ? bodyItems.filter(item => !equationItems.has(item)) : bodyItems, viewport));
+            const tableItems = equationItems.size ? bodyItems.filter(item => !equationItems.has(item)) : bodyItems;
+            const detected = detectTables(tableItems, viewport);
+            ({ tables, nonTableItems, spreadBoundary } = visualInspection.mayHaveRowBands
+                ? recoverVectorTable(tableItems, viewport, detected, readTableEvidence) : detected);
             if (equationItems.size) {
                 const remaining = new Set(nonTableItems);
                 nonTableItems = bodyItems.filter(item => equationItems.has(item) || remaining.has(item));

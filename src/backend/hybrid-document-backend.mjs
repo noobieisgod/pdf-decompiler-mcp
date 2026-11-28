@@ -1,5 +1,5 @@
 import { openPdfjsDocumentBackend } from './pdfjs-backend.mjs';
-import { getMupdfDocMetadata, getMupdfDocOutline } from './mupdf-page-data.mjs';
+import { getMupdfDocMetadata, getMupdfDocOutline, readMupdfTableEvidence } from './mupdf-page-data.mjs';
 import { openMupdfDocument, renderMupdfPageToCanvas } from './mupdf-runtime.mjs';
 
 export async function openHybridDocumentBackend(pdfBytes) {
@@ -29,6 +29,7 @@ export async function openHybridDocumentBackend(pdfBytes) {
             let rasterPromise = null;
             return {
                 ...pageData,
+                readTableEvidence: selectBands => readMupdfTableEvidence(mupdfDoc, pageNum, pageData.viewport, selectBands),
                 renderPageCanvas: async (scale = 1, clip = null) => {
                     if (scale !== 1 || clip) {
                         const { width, height } = pageData.viewport;

@@ -7,7 +7,7 @@ import { extractPageContent } from '../src/extract/document.mjs';
 import { anchorLinkAnnotations } from '../src/extract/links.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { FigureElementSchema, LinkElementSchema, ParserErrorCodeSchema } from '../src/server/schemas.mjs';
-import { buildCjkPdf, buildRightAlignedTablePdf, buildSyntheticPdf, buildVectorChartPdf } from './fixtures/generate-fixtures.mjs';
+import { buildBandedTablePdf, buildCjkPdf, buildRightAlignedTablePdf, buildSyntheticPdf, buildVectorChartPdf } from './fixtures/generate-fixtures.mjs';
 import { temporaryConfig } from './helpers.mjs';
 
 const fixtureRoot = path.resolve('test/fixtures/generated');
@@ -286,6 +286,28 @@ test('native numeric columns follow their aligned edges and retain detached head
     assert.ok(table.readingOrder < elements.find(element => element.text?.includes('auditor')).readingOrder);
     const [hit] = (await manager.search({ ...opened, query: '18,763,272.5', strategy: 'phrase' })).results;
     assert.deepEqual(hit.citation.bbox, table.cells.find(cell => cell.text === expected[1][1]).bbox);
+});
+
+test('banded native tables preserve grouped headers, signed cells and external notes', async t => {
+    const { root, config } = await temporaryConfig(t, { ocrPolicy: 'off' });
+    const source = path.join(root, 'transport.pdf');
+    const rows = Array.from({ length: 8 }, (_, index) => [`District ${index + 1}`, '-128.25', `${index + 1}.50`, '13.25', '1,206.75', '61.50']);
+    rows[3][1] = '-17.25';
+    await fs.writeFile(source, buildBandedTablePdf(rows));
+    const manager = await new DocumentManager(config).init();
+    t.after(() => manager.close());
+    const opened = await manager.open({ source });
+    const { elements } = await manager.getPages({ ...opened, mode: 'text' });
+    const [table] = elements.filter(element => element.type === 'table');
+    assert.deepEqual(table.rows, [['', 'Net cargo changes', '', '', '', ''], ['Region', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'], ...rows]);
+    assert.equal(table.headerRows, 2);
+    assert.equal(table.cells.find(cell => cell.text === 'Net cargo changes').columnSpan, 5);
+    const cell = table.cells.find(cell => cell.text === '-17.25');
+    assert.ok(cell.bbox.width > 0);
+    const [hit] = (await manager.search({ ...opened, query: '-17.25', strategy: 'phrase' })).results;
+    assert.deepEqual(hit.citation.bbox, cell.bbox);
+    assert.ok(elements.find(element => element.text === 'Weekly transport audit').readingOrder < table.readingOrder);
+    assert.ok(elements.find(element => element.text.includes('weekend')).readingOrder > table.readingOrder);
 });
 
 test('semantic headings, nested lists, ordered starts, and code blocks survive real extraction into Markdown', async t => {

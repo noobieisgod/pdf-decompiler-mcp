@@ -109,6 +109,28 @@ export function buildRightAlignedTablePdf(rows) {
     return buildFixturePdf([{ texts }]);
 }
 
+export function buildBandedTablePdf(rows) {
+    const columns = [45, 180, 245, 315, 390, 465, 555];
+    const bodyTop = 686;
+    const bottom = bodyTop - rows.length * 20;
+    const graphics = [
+        `0.88 g ${rows.flatMap((_, index) => index % 2 ? [] : [`45 ${bodyTop - (index + 1) * 20} 510 20 re`]).join(' ')} f`,
+        ...[720, bodyTop, bottom].map(y => `0 g 45 ${y} 510 0.2 re f`),
+        '0 g 180 705 375 0.2 re f',
+        ...columns.slice(1, -1).map((x, index) => `0 g ${x} ${bottom} 0.2 ${(index === 0 ? 720 : 705) - bottom} re f`),
+        '0 g',
+    ].join('\n');
+    const headings = ['Region', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+    const texts = [
+        { x: 45, y: 755, text: 'Weekly transport audit' },
+        { x: 286, y: 709, size: 9, text: 'Net cargo changes' },
+        ...headings.map((text, index) => ({ x: columns[index] + 3, y: 693, size: 9, text })),
+        ...rows.flatMap((row, index) => row.map((text, column) => ({ x: columns[column] + 3, y: bodyTop - 13 - index * 20, size: 9, text }))),
+        { x: 45, y: bottom - 24, text: 'Readings were verified after the weekend.' },
+    ];
+    return buildFixturePdf([{ graphics, texts }]);
+}
+
 export function buildCjkPdf({ vertical = false } = {}) {
     const objects = ['<< /Type /Catalog /Pages 2 0 R >>', ''];
     const add = body => objects.push(body);

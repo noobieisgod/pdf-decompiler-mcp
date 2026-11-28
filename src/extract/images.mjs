@@ -734,6 +734,22 @@ export async function encodePageImage(canvas, context = {}) {
     return encodeCanvasWithDiagnostics(canvas, 'page', context, 'png');
 }
 
+function compoundRowBands(path, matrix, minimumWidth) {
+    // PDF.js packs a rectangle as moveTo, three lineTo commands, and closePath.
+    const [a, b, c, d] = matrix;
+    if (path.length % 13 || path.length > 8192 || (a && b) || (c && d)) return null;
+    let count = 0;
+    for (let index = 0; index < path.length; index += 13) {
+        const [, x0, y0, , x1, y1, , x2, y2, , x3, y3] = path.subarray(index, index + 13);
+        if (path[index] !== 0 || path[index + 3] !== 1 || path[index + 6] !== 1 || path[index + 9] !== 1 || path[index + 12] !== 4
+            || !((x0 === x1 && y1 === y2 && x2 === x3 && y3 === y0) || (y0 === y1 && x1 === x2 && y2 === y3 && x3 === x0))) return null;
+        const width = Math.abs(a * (x2 - x0) + c * (y2 - y0));
+        const height = Math.abs(b * (x2 - x0) + d * (y2 - y0));
+        if (width >= minimumWidth && height >= 4 && height <= 40 && ++count === 4) break;
+    }
+    return count;
+}
+
 export async function getImagePlacements(pdfjsPage, viewport) {
     const placements = new Map();
     let ops;
@@ -757,13 +773,17 @@ export async function getImagePlacements(pdfjsPage, viewport) {
     let ctm = [1, 0, 0, 1, 0, 0];
     let fillColor = null;
     let pathBounds = null;
+    let pathData = null;
     let pathUncertain = false;
     const vectorBounds = [];
     let vectorPaintCount = 0;
+    let rowBands = 0;
+    let wideCompoundFill = false;
     let uncertain = false;
     const warnings = [];
     const pageArea = Math.max(1, viewport.width * viewport.height);
     const paintOps = new Set([OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
+    const fillOps = new Set([OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
     const imageOps = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject]);
     function currentPlacement(sourceName) {
         const box = normalizeBBox(transformUnitRect(multiplyTransform(viewport.transform, ctm)), viewport.width, viewport.height);
@@ -772,7 +792,7 @@ export async function getImagePlacements(pdfjsPage, viewport) {
         const placementId = `${sourceName}#${drawIndex}`;
         placements.set(placementId, { x: box.x, yTop: box.y, w: box.width, h: box.height, bbox: box, sourceName, placementId });
     }
-    function recordVector() {
+    function recordVector(op) {
         if (!pathBounds) {
             vectorPaintCount += 1;
             uncertain = true;
@@ -784,6 +804,15 @@ export async function getImagePlacements(pdfjsPage, viewport) {
         if (nearWhite && ratio >= 0.95) return;
         vectorPaintCount += 1;
         vectorBounds.push({ ...pathBounds, precision: pathUncertain ? 'unknown' : 'approximate' });
+        if (pathBounds.width >= viewport.width / 3 && fillOps.has(op)) {
+            if (pathBounds.height >= 4 && pathBounds.height <= 40) rowBands += 1;
+            // PDF.js can report one outer box for several filled rectangles.
+            if (pathData?.length >= 40 && rowBands < 4 && !wideCompoundFill) {
+                const compoundBands = compoundRowBands(pathData, multiplyTransform(viewport.transform, ctm), viewport.width / 3);
+                if (compoundBands === null) wideCompoundFill = true;
+                else rowBands += compoundBands;
+            }
+        }
     }
     for (let idx = 0; idx < ops.fnArray.length; idx += 1) {
         const fn = ops.fnArray[idx];
@@ -824,6 +853,7 @@ export async function getImagePlacements(pdfjsPage, viewport) {
             }
         } else if (fn === OPS.constructPath) {
             const rawBounds = Array.isArray(args?.[2]) || ArrayBuffer.isView(args?.[2]) ? Array.from(args[2]) : null;
+            pathData = ArrayBuffer.isView(args?.[1]?.[0]) ? args[1][0] : null;
             if (rawBounds?.length >= 4 && rawBounds.slice(0, 4).every(Number.isFinite)) {
                 const matrix = multiplyTransform(viewport.transform, ctm);
                 const minX = rawBounds[0] === rawBounds[2] ? rawBounds[0] - 0.5 : rawBounds[0];
@@ -842,12 +872,12 @@ export async function getImagePlacements(pdfjsPage, viewport) {
                 pathUncertain = true;
             }
             if (paintOps.has(args?.[0])) {
-                recordVector();
+                recordVector(args[0]);
                 pathBounds = null;
                 pathUncertain = false;
             }
         } else if (paintOps.has(fn)) {
-            recordVector();
+            recordVector(fn);
             pathBounds = null;
             pathUncertain = false;
         } else if (fn === OPS.shadingFill) {
@@ -865,6 +895,7 @@ export async function getImagePlacements(pdfjsPage, viewport) {
     const vectorUnion = unionBBoxes(vectorBounds, viewport.width, viewport.height);
     return {
         placements,
+        mayHaveRowBands: rowBands >= 4 || wideCompoundFill,
         visualSignals: {
             rasterCount: placements.size,
             rasterCoverage: { value: rasterUnion ? Math.min(1, rasterUnion.width * rasterUnion.height / pageArea) : 0, precision: 'approximate' },
