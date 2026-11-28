@@ -1,4 +1,4 @@
-import { estimatedTextTokens, resolveBudget } from './budget.mjs';
+import { estimatedTokensForBytes, resolveBudget } from './budget.mjs';
 import { PdfDecompilerError } from '../core/errors.mjs';
 
 function normalizeSelection(table, requested = {}) {
@@ -16,30 +16,33 @@ function normalizeSelection(table, requested = {}) {
     return selection;
 }
 
-function intersects(cell, rows, selection) {
-    const cellRowEnd = cell.row + cell.rowSpan - 1;
-    const cellColumnEnd = cell.column + cell.columnSpan - 1;
-    return rows.some(row => row >= cell.row && row <= cellRowEnd)
-        && selection.columnStart <= cellColumnEnd && selection.columnEnd >= cell.column;
-}
-
 function sliceElement(table, selection, selectedRows, contextRows) {
     const outputRows = [...contextRows, ...selectedRows];
-    const cells = table.cells.filter(cell => {
-        if (!intersects(cell, outputRows, selection)) return false;
-        const inContext = contextRows.some(row => row >= cell.row && row < cell.row + cell.rowSpan);
+    const cells = [];
+    const firstSelected = selectedRows[0] ?? Infinity;
+    const lastSelected = selectedRows.at(-1) ?? -Infinity;
+    const firstVisible = outputRows[0];
+    const lastVisible = outputRows.at(-1);
+    const contextEnd = contextRows.at(-1) ?? 0;
+    for (const cell of outputRows.length ? table.cells : []) {
+        const cellColumnEnd = cell.column + cell.columnSpan - 1;
+        if (cell.column > selection.columnEnd || cellColumnEnd < selection.columnStart) continue;
+        const cellRowEnd = cell.row + cell.rowSpan - 1;
+        const inContext = cell.row <= contextEnd && cellRowEnd >= 1;
         const firstSelectedIntersection = Math.max(cell.row, selection.rowStart);
-        return inContext || selectedRows.includes(firstSelectedIntersection);
-    }).map(cell => ({
-        ...cell,
-        contextRow: contextRows.some(row => row >= cell.row && row < cell.row + cell.rowSpan),
-        visibleIntersection: {
-            rowStart: Math.max(cell.row, Math.min(...outputRows)),
-            rowEnd: Math.min(cell.row + cell.rowSpan - 1, Math.max(...outputRows)),
-            columnStart: Math.max(cell.column, selection.columnStart),
-            columnEnd: Math.min(cell.column + cell.columnSpan - 1, selection.columnEnd),
-        },
-    }));
+        if (!inContext && (firstSelectedIntersection < firstSelected || firstSelectedIntersection > lastSelected
+            || firstSelectedIntersection > cellRowEnd)) continue;
+        cells.push({
+            ...cell,
+            contextRow: inContext,
+            visibleIntersection: {
+                rowStart: Math.max(cell.row, firstVisible),
+                rowEnd: Math.min(cellRowEnd, lastVisible),
+                columnStart: Math.max(cell.column, selection.columnStart),
+                columnEnd: Math.min(cellColumnEnd, selection.columnEnd),
+            },
+        });
+    }
     const rows = outputRows.map(row => (table.rows[row - 1] || []).slice(selection.columnStart - 1, selection.columnEnd));
     return {
         ...table,
@@ -50,15 +53,15 @@ function sliceElement(table, selection, selectedRows, contextRows) {
 }
 
 function encodedUsage(value) {
-    const encoded = JSON.stringify(value);
-    return { responseBytes: Buffer.byteLength(encoded), estimatedTokens: estimatedTextTokens(encoded) };
+    const responseBytes = Buffer.byteLength(JSON.stringify(value));
+    return { responseBytes, estimatedTokens: estimatedTokensForBytes(responseBytes) };
 }
 
 export function selectTable(table, requested, requestedBudget, offset = 0) {
     const selection = normalizeSelection(table, requested);
     const budget = resolveBudget(requestedBudget);
     if (budget.tables < 1) throw new PdfDecompilerError('budget_exhausted', 'The table budget does not permit a table result.');
-    const allSelectedRows = Array.from({ length: selection.rowEnd - selection.rowStart + 1 }, (_, index) => selection.rowStart + index);
+    const totalSelectedRows = selection.rowEnd - selection.rowStart + 1;
     const headerRows = selection.includeHeaders && selection.rowStart > table.headerRows
         ? Array.from({ length: table.headerRows }, (_, index) => index + 1) : [];
     const selectedRows = [];
@@ -66,8 +69,9 @@ export function selectTable(table, requested, requestedBudget, offset = 0) {
     let contextRows = headerRows;
     let nextOffset = offset;
     let result = sliceElement(table, selection, [], []);
-    while (nextOffset < allSelectedRows.length) {
-        const row = allSelectedRows[nextOffset];
+    let resultUsage;
+    while (nextOffset < totalSelectedRows) {
+        const row = selection.rowStart + nextOffset;
         let candidate = sliceElement(table, selection, [...selectedRows, row], contextRows);
         let usage = encodedUsage(candidate);
         if (usage.responseBytes > budget.responseBytes || usage.estimatedTokens > budget.estimatedTokens) {
@@ -93,29 +97,29 @@ export function selectTable(table, requested, requestedBudget, offset = 0) {
         selectedRows.push(row);
         nextOffset += 1;
         result = candidate;
+        resultUsage = usage;
     }
     if (!selectedRows.length) contextRows = [];
-    const finalElement = selectedRows.length ? sliceElement(table, selection, selectedRows, contextRows) : result;
-    const usage = encodedUsage(finalElement);
+    resultUsage ??= encodedUsage(result);
     return {
-        element: finalElement,
+        element: result,
         tableSelection: {
             rowStart: selectedRows[0] ?? selection.rowStart,
             rowEnd: selectedRows.at(-1) ?? selection.rowStart,
             columnStart: selection.columnStart,
             columnEnd: selection.columnEnd,
             contextRows,
-            partial: nextOffset < allSelectedRows.length,
+            partial: nextOffset < totalSelectedRows,
             totalRows: table.totalRows,
             totalColumns: table.totalColumns,
         },
         omissions,
         budget: {
             configured: budget,
-            usage: { ...usage, pages: 1, tables: 1, tableRows: selectedRows.length + contextRows.length, tableCells: finalElement.cells.length },
+            usage: { ...resultUsage, pages: 1, tables: 1, tableRows: selectedRows.length + contextRows.length, tableCells: result.cells.length },
             estimators: { text: 'utf8_bytes_divided_by_4', table: 'exact_serialized_json' },
         },
-        nextOffset: nextOffset < allSelectedRows.length ? nextOffset : null,
+        nextOffset: nextOffset < totalSelectedRows ? nextOffset : null,
         selectedRows,
     };
 }

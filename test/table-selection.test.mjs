@@ -38,6 +38,27 @@ test('table selection validates ranges, rejects zero-progress headers, and suppo
     assert.deepEqual(without.tableSelection.contextRows, []);
 });
 
+test('table selection preserves clipped spans and does not repeat body spans across continuations', () => {
+    const source = table();
+    const header = source.cells[0];
+    const body = source.cells[4];
+    header.rowSpan = 4;
+    body.rowSpan = 4;
+    const selection = { rowStart: 3, rowEnd: 8, columnStart: 2, columnEnd: 3 };
+    const oneRow = selectTable(source, { ...selection, rowEnd: 3 }, {});
+    const budget = { responseBytes: oneRow.budget.usage.responseBytes };
+    const first = selectTable(source, selection, budget);
+    assert.deepEqual(first.selectedRows, [3]);
+    assert.deepEqual(first.element.cells.find(cell => cell.id === header.id).visibleIntersection,
+        { rowStart: 1, rowEnd: 3, columnStart: 2, columnEnd: 2 });
+    assert.ok(first.element.cells.some(cell => cell.id === body.id));
+    const second = selectTable(source, selection, budget, first.nextOffset);
+    assert.deepEqual(second.tableSelection.contextRows, [1]);
+    assert.ok(second.element.cells.some(cell => cell.id === header.id));
+    assert.ok(second.element.cells.every(cell => cell.id !== body.id));
+    assert.equal(second.budget.usage.responseBytes, Buffer.byteLength(JSON.stringify(second.element)));
+});
+
 test('pdf_get_element binds table continuations and repeats only header context', async t => {
     const { config } = await temporaryConfig(t, { cacheMode: 'none' });
     const raw = rawDocument(1);

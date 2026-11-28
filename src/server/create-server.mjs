@@ -238,7 +238,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_get_element', {
         title: 'Get PDF element',
-        description: 'Resolve one element only within the supplied immutable extraction generation. Stale references are rejected.',
+        description: 'Resolve one element within the supplied extraction generation. For tables, use tableSelection to request only needed rows and columns, using one-based inclusive ranges. Header context is included by default. Stale references are rejected.',
         inputSchema: GetElementSchema,
         outputSchema: OutputSchemas.pdf_get_element,
         annotations: READ_ONLY,
