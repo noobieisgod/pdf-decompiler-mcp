@@ -27,7 +27,11 @@ export function resolveBudget(requested = {}) {
 }
 
 export function estimatedTextTokens(value) {
-    return Math.ceil(Buffer.byteLength(String(value || ''), 'utf8') / 4);
+    return estimatedTokensForBytes(Buffer.byteLength(String(value || ''), 'utf8'));
+}
+
+export function estimatedTokensForBytes(bytes) {
+    return Math.ceil(bytes / 4);
 }
 
 export function applyResultBudget(items, budget, start = 0, { pageKey = item => item.page, omissionId = item => item.id } = {}) {

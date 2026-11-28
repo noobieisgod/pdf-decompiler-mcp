@@ -2,7 +2,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import pkg from '../../package.json' with { type: 'json' };
 import { timingComplete, timingContext, timingMark, timingSnapshot } from '../runtime/timing.mjs';
 import { PdfDecompilerError, publicError } from '../core/errors.mjs';
-import { estimatedTextTokens, resolveBudget } from '../runtime/budget.mjs';
+import { estimatedTokensForBytes, resolveBudget } from '../runtime/budget.mjs';
 import {
     CloseSchema,
     DocumentInfoSchema,
@@ -19,7 +19,7 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: 
 const REDUCIBLE_OPERATIONS = new Set(['pdf_search', 'pdf_search_documents', 'pdf_get_pages', 'pdf_get_element']);
 const BUDGETED_OPERATIONS = new Set([...REDUCIBLE_OPERATIONS, 'pdf_render_page']);
 const PROTOCOL_WRAPPER_RESERVE_BYTES = 1024;
-const PROTOCOL_WRAPPER_RESERVE_TOKENS = estimatedTextTokens(' '.repeat(PROTOCOL_WRAPPER_RESERVE_BYTES));
+const PROTOCOL_WRAPPER_RESERVE_TOKENS = estimatedTokensForBytes(PROTOCOL_WRAPPER_RESERVE_BYTES);
 
 function envelope(operation, args, data) {
     const {
@@ -113,18 +113,23 @@ function publicAsset(asset) {
     return metadata;
 }
 
-function stabilizeResult(value, buildResult) {
+function stabilizeResult(result) {
+    const usage = result.structuredContent.budget?.usage;
+    if (usage) {
+        usage.responseBytes = 0;
+        usage.estimatedTokens = 0;
+    }
+    const baseBytes = Buffer.byteLength(JSON.stringify(result));
     for (let attempt = 0; attempt < 5; attempt += 1) {
-        const result = buildResult();
-        const serialized = JSON.stringify(result);
+        // Only these two decimal fields can change after the response is built.
+        const bytes = usage ? baseBytes + String(usage.responseBytes).length + String(usage.estimatedTokens).length - 2 : baseBytes;
         const measurement = {
-            responseBytes: Buffer.byteLength(serialized) + PROTOCOL_WRAPPER_RESERVE_BYTES,
-            estimatedTokens: estimatedTextTokens(serialized) + PROTOCOL_WRAPPER_RESERVE_TOKENS,
+            responseBytes: bytes + PROTOCOL_WRAPPER_RESERVE_BYTES,
+            estimatedTokens: estimatedTokensForBytes(bytes) + PROTOCOL_WRAPPER_RESERVE_TOKENS,
         };
-        if (!value.budget?.usage) return { result, measurement };
-        if (value.budget.usage.responseBytes === measurement.responseBytes && value.budget.usage.estimatedTokens === measurement.estimatedTokens) return { result, measurement };
-        value.budget.usage.responseBytes = measurement.responseBytes;
-        value.budget.usage.estimatedTokens = measurement.estimatedTokens;
+        if (!usage || (usage.responseBytes === measurement.responseBytes && usage.estimatedTokens === measurement.estimatedTokens)) return { result, measurement };
+        usage.responseBytes = measurement.responseBytes;
+        usage.estimatedTokens = measurement.estimatedTokens;
     }
     throw new PdfDecompilerError('response_budget_exceeded', 'The complete MCP response budget accounting did not stabilize. Reduce the requested scope.');
 }
@@ -150,10 +155,10 @@ function toolHandler(operation, managerCall, { assetResult = false } = {}) {
                 if (assetResult && args.imageDelivery === 'inline' && delivery !== 'inline') {
                     value.warnings.push({ code: 'inline_image_omitted', message: 'The image exceeded the response budget and was returned as a resource link.' });
                 }
-                const { result, measurement } = stabilizeResult(value, () => ({
+                const { result, measurement } = stabilizeResult({
                     content: resultContent(value, assetResult ? raw : null, delivery, requestedBytes),
                     structuredContent: value,
-                }));
+                });
                 if (measurement.responseBytes <= requestedBytes && measurement.estimatedTokens <= requestedTokens) {
                     timingMark('response_serialization');
                     timingComplete();

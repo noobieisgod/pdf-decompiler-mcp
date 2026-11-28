@@ -52,6 +52,9 @@ test('all tools expose input and output schemas and complete the workflow', asyn
     const search = await client.callTool({ name: 'pdf_search', arguments: { ...reference, query: 'workflow', strategy: 'full_text' } });
     assert.ok(search.structuredContent.data.results.length);
     const pages = await client.callTool({ name: 'pdf_get_pages', arguments: { ...reference, pages: [1], mode: 'fidelity' } });
+    const pageBytes = Buffer.byteLength(JSON.stringify(pages));
+    assert.equal(pages.structuredContent.budget.usage.responseBytes, pageBytes + 1024);
+    assert.equal(pages.structuredContent.budget.usage.estimatedTokens, Math.ceil(pageBytes / 4) + 256);
     const element = pages.structuredContent.data.elements[0];
     assert.equal(element.citation.extractionFingerprint, reference.extractionFingerprint);
     const one = await client.callTool({ name: 'pdf_get_element', arguments: { ...reference, elementId: element.id } });
@@ -64,6 +67,9 @@ test('all tools expose input and output schemas and complete the workflow', asyn
     assert.ok((await client.readResource({ uri: resource.uri })).contents[0].blob);
     const inline = await client.callTool({ name: 'pdf_render_page', arguments: { ...reference, page: 1, maxDimension: 128, imageDelivery: 'inline' } });
     assert.ok(inline.content.some(item => item.type === 'image'));
+    const inlineBytes = Buffer.byteLength(JSON.stringify(inline));
+    assert.equal(inline.structuredContent.budget.usage.responseBytes, inlineBytes + 1024);
+    assert.equal(inline.structuredContent.budget.usage.estimatedTokens, Math.ceil(inlineBytes / 4) + 256);
     const closed = await client.callTool({ name: 'pdf_close', arguments: reference });
     assert.equal(closed.structuredContent.data.closed, true);
     assert.ok((await client.readResource({ uri: resource.uri })).contents[0].blob);
