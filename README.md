@@ -29,23 +29,27 @@ For most users, setup is three steps: install the server, run `doctor`, and conn
 - Optional Tesseract executable on `PATH` for OCR.
 - Optional `@huggingface/transformers@4.2.0` peer dependency for semantic retrieval.
 
-I do not have an Apple or Linux machine for direct local validation. GitHub Actions runs those platforms in a separate nonblocking workflow whose failures remain visible instead of being hidden by the Windows release result. Node.js 18 and 20 are not supported. The server uses the stable MCP TypeScript SDK v2 packages, pinned at 2.0.0, whose server package requires Node.js 20 or newer. This project deliberately tests and supports the active Node.js 22 and 24 release lines.
+Windows release checks run on Node.js 22 and 24. GitHub Actions runs macOS and Linux tests in a separate best-effort workflow.
 
 ## Quick Windows install
 
 IMPORTANT: PDF Decompiler MCP can access only files inside directories configured with `--allow-root` by default. Add every directory the client needs, or requests outside those roots will be denied. The `--unrestricted-local-access` flag or `PDF_DECOMPILER_UNRESTRICTED_LOCAL_ACCESS=true` grants broad local-file access and should be enabled only intentionally. Configured deny roots still take precedence.
 
-Install the current [Node.js 24.x Windows MSI](https://nodejs.org/download/release/latest-v24.x/), then paste this block into PowerShell. It installs Tesseract OCR and PDF Decompiler MCP 3.2.0 from GitHub Releases. Replace the final path with the folder containing the PDFs you want the server to access.
+Install Node.js, then run these PowerShell commands. Replace `C:\Documents\PDFs` with the folder you want to give the server access to. [Node.js 24.x Windows MSI](https://nodejs.org/download/release/latest-v24.x/)
 
 ```powershell
-winget install --id UB-Mannheim.TesseractOCR --exact --source winget --accept-package-agreements --accept-source-agreements
-$env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 npm.cmd install --global "https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.2.0/pdf-decompiler-mcp-3.2.0.tgz"
 (Get-Command pdf-decompiler-mcp.cmd).Source
 pdf-decompiler-mcp.cmd doctor --cache-mode none --allow-root "C:\Documents\PDFs"
 ```
 
-The path command prints the installed executable location. The doctor command verifies Node.js, the selected folder, server startup, cache initialization, and optional Tesseract availability without starting the MCP stdio loop. Replace `C:\Documents\PDFs` with your folder. Use the printed executable path if a desktop app cannot find `pdf-decompiler-mcp.cmd` by name.
+The path command prints the installed executable location. Use it if a desktop app cannot find `pdf-decompiler-mcp.cmd` by name. The `doctor` command checks startup, cache initialization, and Tesseract availability.
+
+For image-only scans, install Tesseract and restart the desktop app so it picks up the updated `PATH`. Run `tesseract --version` in a new PowerShell session to confirm installation.
+
+```powershell
+winget install --id UB-Mannheim.TesseractOCR --exact --source winget --accept-package-agreements --accept-source-agreements
+```
 
 ## Connect a Windows desktop app
 
@@ -98,7 +102,7 @@ node src/index.mjs --allow-root C:\path\to\pdfs
 
 The server uses stdio. Protocol messages are written to stdout and diagnostics are restricted to stderr.
 
-## Seven composable tools
+## Eight composable tools
 
 | Tool | Purpose |
 |---|---|
