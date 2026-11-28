@@ -11,7 +11,7 @@ import { MARKDOWN_FORMAT_VERSION, MARKDOWN_SERIALIZER_REVISION, serializeElement
 import { getFullMarkdownExport, markdownResourceUri } from '../markdown/export.mjs';
 import { buildSemanticIndex, createEmbedder, reciprocalRankFusion, searchSemantic } from '../search/semantic.mjs';
 import { loadPdfSource } from '../security/source.mjs';
-import { applyFairPageBudget, applyResultBudget, HARD_BUDGET, normalizePageOrder, resolveBudget } from './budget.mjs';
+import { applyFairPageBudget, applyResultBudget, estimatedTokensForBytes, HARD_BUDGET, normalizePageOrder, resolveBudget } from './budget.mjs';
 import { CursorCodec } from './cursor.mjs';
 import { selectTable } from './table-selection.mjs';
 import { runExtractionSubprocess, runRenderSubprocess } from './subprocess.mjs';
@@ -658,13 +658,13 @@ export class DocumentManager {
         const bounded = applyFairPageBudget(pageItems, preCapBudget, position, element => {
             const value = element.type === 'table' && tableDetail === 'compact' ? compactTable(element) : element;
             const fragment = outputFormat === 'markdown' ? serializeElementMarkdown(value, { tableDetail }) : null;
-            const encoded = outputFormat === 'markdown' ? fragment : JSON.stringify(value);
+            const bytes = Buffer.byteLength(fragment ?? JSON.stringify(value));
             const { pageId, elementId, bbox } = value.citation;
             const citation = compactCitations ? { pageId, elementId, bbox } : value.citation;
             return {
-                value: { element: value, citation },
-                encoded,
-                bytes: Math.ceil(Buffer.byteLength(encoded) * 1.15) + Buffer.byteLength(JSON.stringify(citation)) + 256,
+                value: { element: value, citation, fragment },
+                bytes: Math.ceil(bytes * 1.15) + Buffer.byteLength(JSON.stringify(citation)) + 256,
+                tokens: estimatedTokensForBytes(bytes),
                 counts: {
                     textBlocks: value.type === 'block' ? 1 : 0,
                     tables: value.type === 'table' ? 1 : 0,
@@ -693,7 +693,7 @@ export class DocumentManager {
             outputFormat,
             markdownFormatVersion: MARKDOWN_FORMAT_VERSION,
             pages: requestedPages,
-            markdown: serializePagedMarkdown(selected, requestedPages, { tableDetail }),
+            markdown: serializePagedMarkdown(bounded.items, requestedPages),
             resourceUris,
             ...(compactCitations ? { citationRefs: bounded.items.map(item => item.citation) } : {}),
         } : {

@@ -44,7 +44,7 @@ export function applyResultBudget(items, budget, start = 0, { pageKey = item => 
         const item = items[index];
         const encoded = JSON.stringify(item);
         const bytes = Buffer.byteLength(encoded);
-        const tokens = estimatedTextTokens(encoded);
+        const tokens = estimatedTokensForBytes(bytes);
         const nextPages = new Set(counts.pages).add(pageKey(item));
         const next = {
             textBlocks: counts.textBlocks + (item.type === 'block' ? 1 : 0),
@@ -142,11 +142,12 @@ export function applyFairPageBudget(pageItems, budget, position = null, represen
         if (offset < entry.items.length) {
             const item = entry.items[offset];
             const representation = represent(item, { page: entry.page, offset }) || { value: item };
-            const encoded = representation.encoded || JSON.stringify(representation.value);
+            const measuredBytes = representation.bytes == null || representation.tokens == null
+                ? Buffer.byteLength(representation.encoded || JSON.stringify(representation.value)) : 0;
             const counts = representation.counts || countsFor(item);
             const delta = {
-                bytes: representation.bytes ?? Buffer.byteLength(encoded),
-                tokens: representation.tokens ?? estimatedTextTokens(encoded),
+                bytes: representation.bytes ?? measuredBytes,
+                tokens: representation.tokens ?? estimatedTokensForBytes(measuredBytes),
                 ...counts,
             };
             const includePage = !usage.pages.has(entry.page);

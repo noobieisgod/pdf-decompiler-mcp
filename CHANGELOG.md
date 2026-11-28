@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reuse formatted Markdown fragments for both budget checks and paged output.
 - Measure complete response budgets with one serialization pass.
 - Recover omitted signs in low-confidence borderless table cells from a higher-resolution crop.
 - Recover borderless table rows when their labels drift slightly and the numeric columns stay aligned.

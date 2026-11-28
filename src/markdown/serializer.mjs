@@ -140,14 +140,13 @@ export function pageAnchor(page) {
     return `<!-- pdf-decompiler page=${page} -->\n<a id="page-${page}"></a>`;
 }
 
-export function serializePagedMarkdown(elements, pages, options = {}) {
+export function serializePagedMarkdown(items, pages) {
     const byPage = new Map(pages.map(page => [page, []]));
-    for (const element of elements) if (byPage.has(element.page)) byPage.get(element.page).push(element);
+    for (const { element, fragment } of items) byPage.get(element.page)?.push(fragment);
     const parts = [];
     for (const page of pages) {
-        const pageElements = byPage.get(page) || [];
-        if (!pageElements.length) continue;
-        parts.push(pageAnchor(page), ...pageElements.map(element => serializeElementMarkdown(element, options)));
+        const fragments = byPage.get(page);
+        if (fragments.length) parts.push(pageAnchor(page), ...fragments);
     }
     return parts.join('\n\n');
 }
