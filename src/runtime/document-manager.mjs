@@ -509,11 +509,10 @@ export class DocumentManager {
             argumentsValue: cursorArguments,
         }) : 0;
         const requestedBudget = resolveBudget(args.budget);
-        if (strategy === 'phrase' || strategy === 'full_text') {
-            const terms = tokenize(args.query);
-            results = results.map(result => citeMatchingTableCell(result, elements, terms, strategy === 'phrase'));
-        }
-        const bounded = applyResultBudget(results, searchSelectionBudget(args, requestedBudget), start);
+        const terms = strategy === 'phrase' || strategy === 'full_text' ? tokenize(args.query) : null;
+        const bounded = applyResultBudget(results, searchSelectionBudget(args, requestedBudget), start, {
+            prepare: terms ? result => citeMatchingTableCell(result, elements, terms, strategy === 'phrase') : undefined,
+        });
         const nextCursor = bounded.nextOffset === null ? null : this.cursors.encode({ documentId: state.model.documentId, extractionFingerprint: state.model.extractionFingerprint, operation: 'pdf_search', argumentsValue: cursorArguments, position: bounded.nextOffset });
         const { unprocessedPages, uncertainPages } = textCoverage(model, args.pages);
         if (!results.length && (unprocessedPages || uncertainPages)) {
@@ -572,11 +571,11 @@ export class DocumentManager {
             const identity = ({ citation }) => stateKey(citation.documentId, citation.extractionFingerprint);
             const elementsByDocument = new Map(states.map((state, index) => [keys[index], state.indexes.elements]));
             const terms = tokenize(args.query);
-            const results = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', elementTypes: args.elementTypes })
-                .map(result => citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase'));
+            const results = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', elementTypes: args.elementTypes });
             const bounded = applyResultBudget(results, searchSelectionBudget(args, budget), start, {
                 pageKey: item => `${identity(item)}:${item.page}`,
                 omissionId: item => `${identity(item)}:${item.id}`,
+                prepare: result => citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase'),
             });
             if (bounded.nextOffset === start) {
                 throw new PdfDecompilerError('response_budget_exceeded', 'The next search result exceeds the budget. Use a larger budget and restart the search.');

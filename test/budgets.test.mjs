@@ -28,6 +28,19 @@ test('a single oversized item is omitted without exceeding the response limit', 
     assert.equal(result.usage.responseBytes, 0);
 });
 
+test('result budgets prepare and measure only the candidates at the current offset', () => {
+    const prepared = [];
+    const budget = resolveBudget({ responseBytes: 100 });
+    const result = applyResultBudget(items, budget, 1, { prepare: item => {
+        prepared.push(item.id);
+        return { ...item, text: 'x'.repeat(100) };
+    } });
+    assert.deepEqual(prepared, [items[1].id]);
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(result.omissions, [{ id: items[1].id, reason: 'response_bytes' }]);
+    assert.equal(result.nextOffset, 1);
+});
+
 test('fair page budgeting is deterministic, resumable, and advances beyond permanently oversized items', () => {
     const pageItems = [
         { page: 1, items: [{ id: 'p1-large', type: 'block', page: 1, text: 'x'.repeat(1000) }, { id: 'p1-small', type: 'block', page: 1, text: 'one' }] },

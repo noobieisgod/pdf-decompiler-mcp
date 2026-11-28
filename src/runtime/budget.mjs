@@ -34,14 +34,14 @@ export function estimatedTokensForBytes(bytes) {
     return Math.ceil(bytes / 4);
 }
 
-export function applyResultBudget(items, budget, start = 0, { pageKey = item => item.page, omissionId = item => item.id } = {}) {
+export function applyResultBudget(items, budget, start = 0, { pageKey = item => item.page, omissionId = item => item.id, prepare } = {}) {
     const selected = [];
     const omissions = [];
     let responseBytes = 0;
     let estimatedTokens = 0;
     const counts = { pages: new Set(), textBlocks: 0, tables: 0, figures: 0 };
     for (let index = start; index < items.length; index += 1) {
-        const item = items[index];
+        const item = prepare ? prepare(items[index]) : items[index];
         const encoded = JSON.stringify(item);
         const bytes = Buffer.byteLength(encoded);
         const tokens = estimatedTokensForBytes(bytes);
