@@ -148,6 +148,21 @@ function excerpt(index, document, matchedTerms, phraseStart, limit) {
     return display.slice(0, limit);
 }
 
+function searchResult(index, document, matchedTerms, phraseStart, score, snippetChars) {
+    return {
+        id: document.id,
+        page: document.page,
+        type: document.type,
+        readingOrder: document.readingOrder,
+        score,
+        matchedTerms,
+        snippet: excerpt(index, document, matchedTerms, phraseStart, snippetChars),
+        citation: document.citation,
+        citations: [document.citation],
+        contributingElementIds: [document.id],
+    };
+}
+
 export function searchBm25(index, query, options = {}) {
     const phraseTokens = tokenize(query);
     if (options.phrase && phraseTokens.length > MAX_PHRASE_TOKENS) {
@@ -167,6 +182,7 @@ export function searchBm25(index, query, options = {}) {
     const typeSet = options.elementTypes ? new Set(options.elementTypes) : null;
     const matches = [];
     const pageMatches = options.granularity === 'page' ? new Map() : null;
+    const snippetChars = options.snippetChars || 500;
     for (const document of index.documents) {
         if (pageSet && !pageSet.has(document.page)) continue;
         if (typeSet && !typeSet.has(document.type)) continue;
@@ -192,38 +208,26 @@ export function searchBm25(index, query, options = {}) {
                 }
             }
             if (options.phrase && !occurrences) continue;
-            const match = {
-                id: document.id,
-                page: document.page,
-                type: document.type,
-                readingOrder: document.readingOrder,
-                score,
-                matchedTerms,
-                snippet: excerpt(index, document, matchedTerms, phraseStart, options.snippetChars || 500),
-                citation: document.citation,
-                citations: [document.citation],
-                contributingElementIds: [document.id],
-            };
             if (pageMatches) {
-                const pageMatch = pageMatches.get(document.page) || { occurrences: 0, terms: new Set(), bestMatch: null, bestIsExact: false };
+                const pageMatch = pageMatches.get(document.page) || { occurrences: 0, terms: new Set(), bestMatch: null };
                 pageMatch.occurrences += occurrences;
                 matchedTerms.forEach(term => pageMatch.terms.add(term));
-                const isExact = occurrences > 0;
-                if (!pageMatch.bestMatch || (isExact && !pageMatch.bestIsExact) || (isExact === pageMatch.bestIsExact && score > pageMatch.bestMatch.score)) {
-                    pageMatch.bestMatch = match;
-                    pageMatch.bestIsExact = isExact;
+                const best = pageMatch.bestMatch;
+                const isExact = phraseStart !== null;
+                if (!best || (isExact && best.phraseStart === null) || (isExact === (best.phraseStart !== null) && score > best.score)) {
+                    pageMatch.bestMatch = { document, matchedTerms, phraseStart, score };
                 }
                 pageMatches.set(document.page, pageMatch);
             } else {
-                matches.push(match);
+                matches.push(searchResult(index, document, matchedTerms, phraseStart, score, snippetChars));
             }
         }
     }
     if (pageMatches) {
         return [...pageMatches.values()]
             .sort((a, b) => b.occurrences - a.occurrences || b.terms.size - a.terms.size
-                || b.bestMatch.score - a.bestMatch.score || a.bestMatch.page - b.bestMatch.page)
-            .map(page => page.bestMatch);
+                || b.bestMatch.score - a.bestMatch.score || a.bestMatch.document.page - b.bestMatch.document.page)
+            .map(({ bestMatch: { document, matchedTerms, phraseStart, score } }) => searchResult(index, document, matchedTerms, phraseStart, score, snippetChars));
     }
     const grouped = [];
     for (const match of matches.sort((a, b) => a.page - b.page || a.readingOrder - b.readingOrder || a.id.localeCompare(b.id))) {
@@ -235,7 +239,7 @@ export function searchBm25(index, query, options = {}) {
             previous.contributingElementIds.push(match.id);
             previous.citations.push(match.citation);
             previous.lastReadingOrder = match.readingOrder;
-            if (!previous.snippet.includes(match.snippet)) previous.snippet = `${previous.snippet}\n${match.snippet}`.slice(0, options.snippetChars || 500);
+            if (!previous.snippet.includes(match.snippet)) previous.snippet = `${previous.snippet}\n${match.snippet}`.slice(0, snippetChars);
         } else {
             grouped.push({ ...match, lastReadingOrder: match.readingOrder });
         }
