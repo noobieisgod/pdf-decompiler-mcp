@@ -238,6 +238,9 @@ function buildHorizontalTextBlocks(items, viewport) {
     if (lines.length === 0) {
         return { blocks: [], warnings: [] };
     }
+    // Preserve the first original position when a span appears more than once.
+    const sourceIndices = new Map();
+    for (let index = items.length - 1; index >= 0; index -= 1) sourceIndices.set(items[index], index);
     const blocks = [];
     let current = null;
     for (const lineItems of lines) {
@@ -249,7 +252,7 @@ function buildHorizontalTextBlocks(items, viewport) {
         const yTop = bbox?.y ?? Math.min(...lineItems.map(item => item.yTop));
         const yBottom = bbox ? bbox.y + bbox.height : Math.max(...lineItems.map(item => item.yTop + (item.h || 12)));
         const x = bbox?.x ?? Math.min(...lineItems.map(item => item.x));
-        const sourceIndex = Math.min(...lineItems.map(item => items.indexOf(item)).filter(index => index >= 0));
+        const sourceIndex = Math.min(...lineItems.map(item => sourceIndices.get(item)));
         if (!current) {
             current = { text, yTop, yBottom, x, bboxes: [bbox], spans: [...lineItems], sourceIndex, fontSize: Math.max(...lineItems.map(item => item.h || 0)) };
             continue;

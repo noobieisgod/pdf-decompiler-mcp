@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import manifest from '../evaluation/manifest.json' with { type: 'json' };
 import { loadConfig } from '../src/config/runtime.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { detectTesseract } from '../src/extract/ocr.mjs';
@@ -122,6 +124,22 @@ export async function testLocalPdfs() {
                 if (toc.some(element => element.type === 'table')) throw new Error(`${name} table of contents was misclassified as a table`);
                 const text = toc.map(element => element.text || '').join('\n');
                 for (const heading of ['Operational Highlights', 'Financial Highlights and Analysis', 'Corporate Sustainability']) if (!text.includes(heading)) throw new Error(`${name} lost a table-of-contents section`);
+            }
+            const reference = manifest.samples.find(sample => path.basename(sample.file) === name)?.sha256 === sha256;
+            if (reference && name === 'Medium Test One.pdf') {
+                const tables = state.model.elements.filter(element => element.page === 14 && element.type === 'table');
+                assert.equal(tables.length, 1, 'Medium Test One page 14 tagged table count');
+                assert.deepEqual(tables[0].rows[0], ['Operator / Syntax', 'Purpose', 'Examples']);
+                assert.deepEqual(tables[0].rows.slice(-2).map(row => row[0]), ['++', '--']);
+                assert.equal(tables[0].cells.filter(cell => cell.text && cell.bbox).length, 24);
+            }
+            if (reference && name === 'Heavy Test One.pdf') {
+                const tables = state.model.elements.filter(element => element.page === 64 && element.type === 'table');
+                assert.deepEqual(tables.map(table => table.rows.length), [15, 13]);
+                assert.ok(tables[0].bbox.x + tables[0].bbox.width < tables[1].bbox.x, 'financial spread tables read left before right');
+                assert.deepEqual(tables.map(table => table.rows.find(row => row[0] === 'Net Income')?.slice(1, 3)),
+                    [['1,172,431,759', '837,767,517'], ['1,173,267,703', '838,497,664']]);
+                assert.ok(tables[0].cells.some(cell => cell.text === '(1,230,199)' && cell.bbox), 'parenthesized number has a cell box');
             }
             if (JSON.stringify(state.model).includes(root)) throw new Error(`${name} leaked its local directory`);
             await manager.closeDocument(opened);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Index source spans during text layout to avoid repeated scans on dense pages.
 - Reuse formatted Markdown fragments for both budget checks and paged output.
 - Measure complete response budgets with one serialization pass.
 - Recover omitted signs in low-confidence borderless table cells from a higher-resolution crop.
