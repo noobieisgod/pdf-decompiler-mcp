@@ -23,6 +23,7 @@ jobs:
       PDF_DECOMPILER_SEMANTIC_ENABLED: '0'
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
       HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_XET: '1'
       OMP_THREAD_LIMIT: '1'
     steps:
       - run: echo "BENCH_DIR=$RUNNER_TEMP/olmocr-bench" >> "$GITHUB_ENV"
@@ -45,10 +46,16 @@ jobs:
           cp scripts/benchmark-public-export.mjs "$BENCH_DIR/candidate/scripts/"
           curl -fsSL --retry 3 "https://codeload.github.com/allenai/olmocr/tar.gz/$EVALUATOR_REVISION" -o "$BENCH_DIR/evaluator.tar.gz"
           tar -xzf "$BENCH_DIR/evaluator.tar.gz" --strip-components=1 -C "$BENCH_DIR/evaluator"
-          python -m pip install huggingface_hub==0.36.0 hf-xet==1.2.0 beautifulsoup4==4.14.3 fuzzysearch==0.8.1 lxml==6.0.2 \
+          python -m pip install huggingface_hub==0.36.0 beautifulsoup4==4.14.3 fuzzysearch==0.8.1 lxml==6.0.2 \
             numpy==2.4.0 pillow==12.1.0 playwright==1.65.2 pypdf==6.10.0 rapidfuzz==3.14.6 tqdm==4.67.1
           python -m playwright install chromium
-          hf download allenai/olmOCR-bench --repo-type dataset --revision "$DATASET_REVISION" --local-dir "$BENCH_DIR/dataset" --quiet
+          for attempt in 1 2 3; do
+            if hf download allenai/olmOCR-bench --repo-type dataset --revision "$DATASET_REVISION" --local-dir "$BENCH_DIR/dataset" --quiet; then
+              break
+            fi
+            [[ "$attempt" -lt 3 ]]
+            sleep "$((attempt * 15))"
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd
       - name: Extract and verify predictions
