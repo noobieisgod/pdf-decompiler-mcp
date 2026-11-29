@@ -50,4 +50,4 @@ gh workflow run omnidocbench.yml -f dataset=demo -f candidate=4f1161655bcf94b84a
 gh workflow run omnidocbench.yml -f dataset=full -f candidate=4f1161655bcf94b84af117408634d0e2d6b6d388
 ```
 
-The 18-page demo verifies the pipeline. Use the full run for a baseline. The workflow changes the official configuration's paths and worker counts and preserves its match method, timeouts, and metrics, including formula CDM. The uploaded report records environment details, elapsed wall time, maximum single-process RSS from GNU time, per-page prediction sizes, and score artifacts. [Workflow](../.github/workflows/omnidocbench.yml)
+The 18-page demo verifies the pipeline. Use the full run for a baseline. The workflow changes the official configuration's paths and worker counts and preserves its match method, timeouts, and metrics, including formula CDM. The report records environment details, per-page prediction sizes, and score artifacts. The optional `profile` input also records wall time and maximum single-process RSS from GNU time. [Workflow](../.github/workflows/omnidocbench.yml)
