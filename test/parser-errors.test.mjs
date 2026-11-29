@@ -10,6 +10,7 @@ import { PARSER_ERRORS, parserErrorPayload } from '../src/runtime/parser-errors.
 import { readExtractionWorkerResult } from '../src/runtime/subprocess.mjs';
 import { OutputSchemas } from '../src/server/schemas.mjs';
 import { loadConfig } from '../src/config/runtime.mjs';
+import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { validatePdfBytes } from '../src/security/source.mjs';
 import { buildPageErrorResult } from '../src/extract/page-processor.mjs';
 
@@ -33,6 +34,32 @@ test('malformed fixture preflight uses stable sanitized parser codes', async () 
     for (const [name, code] of Object.entries(expected)) {
         const bytes = await fs.readFile(path.join(fixtureRoot, name));
         assert.throws(() => validatePdfBytes(bytes, config), { code });
+    }
+});
+
+test('an empty incremental cross-reference section requires a usable previous section', async t => {
+    const original = await fs.readFile(path.join(fixtureRoot, 'text.pdf'));
+    const prior = Number(/startxref\s+(\d+)/.exec(original.toString('latin1'))[1]);
+    const size = Number(/\/Size\s+(\d+)/.exec(original.toString('latin1'))[1]);
+    const update = previous => Buffer.concat([original, Buffer.from(
+        `\r\nxref\r\n0 0\r\ntrailer\r\n<< /Size ${size} /Root 1 0 R${previous ? ` /Prev ${previous}` : ''} >>\r\nstartxref\r\n${original.length + 2}\r\n%%EOF\r\n`,
+    )]);
+    const config = loadConfig({ maxDocumentBytes: 20_000_000 });
+    for (const offset of [null, 10, original.length + 2]) {
+        assert.throws(() => validatePdfBytes(update(offset), config), { code: 'PDF_INVALID_XREF' });
+    }
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-xref-update-test-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const source = path.join(root, 'incremental.pdf');
+    await fs.writeFile(source, update(prior));
+    const manager = await new DocumentManager(loadConfig({ allowRoots: [root], cacheMode: 'none', ocrPolicy: 'off' })).init();
+    try {
+        const opened = await manager.open({ source });
+        assert.equal(opened.totalPages, 1);
+        const { results } = await manager.search({ ...opened, query: 'Heading Alpha', strategy: 'phrase' });
+        assert.equal(results[0]?.citation.pageId, 'page:1');
+    } finally {
+        await manager.close();
     }
 });
 

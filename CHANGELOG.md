@@ -8,6 +8,7 @@
 - Recover omitted signs in low-confidence borderless table cells from a higher-resolution crop.
 - Recover borderless table rows when their labels drift slightly and the numeric columns stay aligned.
 - Confirm an unread digit with a single-line OCR pass while retaining the scanned table's uncertainty warning.
+- Open PDFs whose latest cross-reference section is empty and links to a previous section.
 ## 3.2.0
 
 - Restore cached documents without decoding figures. Read and verify each image when its resource is requested.

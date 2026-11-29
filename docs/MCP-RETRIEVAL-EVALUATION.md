@@ -56,3 +56,25 @@ node scripts/benchmark-mcp-retrieval.mjs artifacts/financebench/pilot.json artif
 ```
 
 The harness checks each PDF hash and every arm's page count. It writes `predictions.json` and `scores.json` into a new run directory, including any tool failures. A separate held-out set is needed to evaluate ranking changes. This pilot does not support general accuracy or efficiency claims.
+
+## Whole-page BM25 replay
+
+The three pilot questions were the development set. Six held-out questions used separate issuers, two questions per category, and a frozen manifest with SHA-256 `a19427cebaa4a9f35d21dfc625f61a29966ad12471d58ff8043c76a2e917ad9f`. The selection used ascending SHA-256 of `financebench-ranking-heldout-v1/<financebench_id>` among single-evidence questions with published PDFs, excluding the three development issuers. Against native pypdf text, the labeled pages covered 94.3% to 100% of annotated four-word sequences. The adjacent pages each covered at most 10.4%.
+
+Both arms used the same extracted Decompiler index per filing. The experimental arm kept the exact-phrase priority and the selected passage and citation on each page. It replaced unweighted distinct-term coverage with BM25 over the sum of each page's indexed element lengths and query-term frequencies. IDF used the number of pages containing the term. The constants were k1 1.2 and b 0.75. This internal ranking replay used exact original queries and ranked all matching pages before tool response budgets.
+
+| Set | Case suffix | Issuer | Baseline rank | Whole-page BM25 rank |
+| --- | --- | --- | ---: | ---: |
+| Development | `00005` | Corning | 149 | 131 |
+| Development | `10285` | Boeing | 76 | 18 |
+| Development | `02049` | JPMorgan | 1 | 1 |
+| Held out | `00839` | Foot Locker | 8 | 15 |
+| Held out | `00080` | PayPal | 129 | 108 |
+| Held out | `00995` | AMD | 7 | 6 |
+| Held out | `01911` | MGM Resorts | 9 | 9 |
+| Held out | `04980` | PepsiCo | 13 | 7 |
+| Held out | `04672` | 3M | 154 | 134 |
+
+Held-out recall@5 stayed at 0/6 and mean reciprocal rank moved from 0.0784 to 0.0840. The development set stayed at 1/3 recall@5. The experiment preserved excerpt text and citations on every matched page. It did not justify adopting whole-page BM25. Exact-query mismatch remains a hypothesis for these cases. A separate test should compare query reformulation with unchanged ranking before changing the index.
+
+On the first held-out run, `MGMRESORTS_2022Q4_EARNINGS.pdf` failed preflight with `PDF_INVALID_XREF`, even though strict pypdf opened all 15 pages. Its last incremental section declares `0 0` entries and has a trailer with `/Prev` and `/XRefStm`. The source preflight now recognizes an empty final section with a backward link to an earlier cross-reference header. The isolated parser still resolves the file's cross-reference structure. Both ranking arms in the table used that compatibility fix. In a separate real MCP check, `pdf_open` processed all 15 pages and `pdf_get_pages` returned the exact `594,954` interest expense with a citation on physical page 14. [PDF 32000-1, sections 7.5.4–7.5.8](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)

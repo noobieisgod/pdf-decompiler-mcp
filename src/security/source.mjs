@@ -141,6 +141,10 @@ export async function fetchRemotePdf(source, config, options = {}) {
     throw new PdfDecompilerError('fetch_failed', 'The HTTPS source could not be loaded.');
 }
 
+function hasXrefHeader(head) {
+    return head.startsWith('xref') || /^\d+\s+\d+\s+obj\b/.test(head);
+}
+
 export function validatePdfBytes(bytes, config) {
     if (bytes.length > config.maxDocumentBytes) throw new PdfDecompilerError('document_too_large', 'The PDF exceeds the configured size limit.');
     if (bytes.length < 5 || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
@@ -159,17 +163,23 @@ export function validatePdfBytes(bytes, config) {
     }
     const offset = Number(startMatch[1]);
     const xrefHead = bytes.subarray(offset, Math.min(bytes.length, offset + 4096)).toString('latin1');
-    if (!Number.isSafeInteger(offset) || offset < 5 || offset >= bytes.length || (!xrefHead.startsWith('xref') && !/^\d+\s+\d+\s+obj\b/.test(xrefHead))) {
+    if (!Number.isSafeInteger(offset) || offset < 5 || offset >= bytes.length || !hasXrefHeader(xrefHead)) {
         const parser = parserErrorPayload('PDF_INVALID_STARTXREF');
         throw new PdfDecompilerError(parser.code, parser.message, { parser });
     }
     if (xrefHead.startsWith('xref')) {
         const lines = xrefHead.split(/\r?\n/);
         const section = /^(\d+)\s+(\d+)\s*$/.exec(lines[1] || '');
-        if (!section || !/^\d{10}\s+\d{5}\s+[fn]\s*$/.test(lines[2] || '')) {
-            const parser = parserErrorPayload('PDF_INVALID_XREF');
-            throw new PdfDecompilerError(parser.code, parser.message, { parser });
+        if (section && /^\d{10}\s+\d{5}\s+[fn]\s*$/.test(lines[2] || '')) return;
+        // The isolated parser resolves the trailer and cross-reference chain.
+        if (section && /^0+$/.test(section[2])) {
+            const previous = /^trailer\s*<<[\s\S]*?\/Prev\s+(\d+)(?=[\s/>])/.exec(lines.slice(2).join('\n'));
+            const priorOffset = Number(previous?.[1]);
+            if (Number.isSafeInteger(priorOffset) && priorOffset >= 5 && priorOffset < offset
+                && hasXrefHeader(bytes.subarray(priorOffset, Math.min(offset, priorOffset + 64)).toString('latin1'))) return;
         }
+        const parser = parserErrorPayload('PDF_INVALID_XREF');
+        throw new PdfDecompilerError(parser.code, parser.message, { parser });
     }
 }
 
