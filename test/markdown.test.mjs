@@ -18,6 +18,9 @@ test('Markdown escaping is context-specific and full export identity ignores com
     assert.equal(prose('12. Literal text.'), '12\\. Literal text.');
     assert.equal(prose('---'), '\\---');
     assert.equal(prose('- Draft'), '\\- Draft');
+    assert.equal(prose('# Heading'), '\\# Heading');
+    assert.equal(prose("It's \"R&D\" (2024)."), "It's \"R&D\" (2024).");
+    assert.ok(!prose("don't").includes('&\\#39;'));
     const link = serializeElementMarkdown({ ...base, type: 'link', text: 'unsafe', url: 'javascript:alert(1)', destination: null });
     assert.ok(!link.includes('javascript:'));
     const code = serializeElementMarkdown({ ...base, type: 'block', role: 'code', text: '```\nvalue\n```', codeLanguage: 'js' });

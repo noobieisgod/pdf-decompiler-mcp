@@ -1,6 +1,5 @@
 import {
     COL_X_TOLERANCE,
-    MIN_COLUMN_GUTTER_PT,
     ROUTE_TABLE_LIKELIHOOD,
     TABLE_MIN_COLS,
     TABLE_MIN_COV,
@@ -8,6 +7,95 @@ import {
 } from '../config/constants.mjs';
 import { groupItemsIntoRows } from './text.mjs';
 import { unionBBoxes } from '../model/geometry.mjs';
+
+const NATIVE_NUMBER = /^(?:[+−-]?[(]?\p{Sc}?(?:\p{Nd}+(?:[.,]\p{Nd}+)*|[.,]\p{Nd}+)(?:[%‰]|[)])?|[—–-])$/u;
+const MISSING_VALUE = /^N(?:[/.]?A|[/.]?M)\.?$/i;
+const RIGHT_EDGE_TOLERANCE = 3;
+
+function medianHeight(items) {
+    const heights = items.map(item => item.h || item.bbox?.height || 0).filter(h => h > 0).sort((a, b) => a - b);
+    return heights.length ? heights[Math.floor(heights.length / 2)] : 10;
+}
+
+function groupRowsScaled(items, medH) {
+    const yTol = Math.max(2, Math.min(medH * 0.45, 14));
+    const sorted = [...items].sort((a, b) => {
+        const dy = a.yTop - b.yTop;
+        return Math.abs(dy) > yTol ? dy : a.x - b.x;
+    });
+    const rows = [];
+    for (const item of sorted) {
+        const row = rows.find(existing => {
+            const ref = existing[0];
+            const tol = Math.max(2, Math.min(Math.min(ref.h || medH, item.h || medH) * 0.45, yTol));
+            return Math.abs(ref.yTop - item.yTop) <= tol;
+        });
+        if (row) row.push(item);
+        else rows.push([item]);
+    }
+    return rows;
+}
+
+function finalizeChunk(chunk) {
+    const str = chunk.items.map(item => item.str).join(' ').replace(/\s+/g, ' ').trim();
+    const bbox = unionBBoxes(chunk.items.map(item => item.bbox).filter(Boolean));
+    return {
+        str,
+        x: chunk.x,
+        w: Math.max(0, chunk.right - chunk.x),
+        right: chunk.right,
+        yTop: chunk.yTop,
+        yBottom: chunk.yBottom,
+        h: chunk.h,
+        bbox,
+        items: chunk.items,
+    };
+}
+
+function buildRowChunks(row, medH) {
+    const sorted = [...row].filter(item => item.str?.trim()).sort((a, b) => a.x - b.x);
+    if (!sorted.length) return [];
+    const chunks = [];
+    let current = null;
+    for (const item of sorted) {
+        const itemW = item.w || item.bbox?.width || 0;
+        const itemH = item.h || item.bbox?.height || medH;
+        const itemRight = item.x + itemW;
+        if (!current) {
+            current = {
+                items: [item],
+                x: item.x,
+                right: itemRight,
+                yTop: item.yTop,
+                yBottom: item.yTop + itemH,
+                h: itemH,
+            };
+            continue;
+        }
+        const gap = item.x - current.right;
+        const localH = Math.min(current.h, itemH);
+        const maxWordGap = Math.max(4.5, Math.min(localH * 1.05, 14));
+        if (gap <= maxWordGap) {
+            current.items.push(item);
+            current.right = Math.max(current.right, itemRight);
+            current.yTop = Math.min(current.yTop, item.yTop);
+            current.yBottom = Math.max(current.yBottom, item.yTop + itemH);
+            current.h = Math.max(current.h, itemH);
+        } else {
+            chunks.push(finalizeChunk(current));
+            current = {
+                items: [item],
+                x: item.x,
+                right: itemRight,
+                yTop: item.yTop,
+                yBottom: item.yTop + itemH,
+                h: itemH,
+            };
+        }
+    }
+    if (current) chunks.push(finalizeChunk(current));
+    return chunks;
+}
 
 function clusterAnchors(xs, tolerance = COL_X_TOLERANCE) {
     const anchors = [];
@@ -22,31 +110,31 @@ function clusterAnchors(xs, tolerance = COL_X_TOLERANCE) {
     return anchors;
 }
 
-function mapRowToAnchors(row, anchors, tolerance = COL_X_TOLERANCE * 8) {
+function mapChunksToAnchors(chunks, anchors, tolerance = COL_X_TOLERANCE * 8) {
     if (!anchors.length) {
-        return { filledColumns: new Set(), coverage: 0, cells: [], cellItems: [] };
+        return { filledColumns: new Set(), coverage: 0, cells: [], cellItems: [], unassigned: chunks.flatMap(chunk => chunk.items) };
     }
     const cells = new Array(anchors.length).fill('');
     const filledColumns = new Set();
     const cellItems = Array.from({ length: anchors.length }, () => []);
     let unassigned;
-    for (const item of row) {
+    for (const chunk of chunks) {
         let bestIndex = -1;
         let bestDelta = Infinity;
         for (let idx = 0; idx < anchors.length; idx += 1) {
-            const delta = Math.abs(item.x - anchors[idx]);
+            const delta = Math.abs(chunk.x - anchors[idx]);
             if (delta < bestDelta) {
                 bestDelta = delta;
                 bestIndex = idx;
             }
         }
         if (bestIndex === -1 || bestDelta > tolerance) {
-            (unassigned ??= []).push(item);
+            (unassigned ??= []).push(...chunk.items);
             continue;
         }
         filledColumns.add(bestIndex);
-        cells[bestIndex] = cells[bestIndex] ? `${cells[bestIndex]} ${item.str}` : item.str;
-        cellItems[bestIndex].push(item);
+        cells[bestIndex] = cells[bestIndex] ? `${cells[bestIndex]} ${chunk.str}` : chunk.str;
+        cellItems[bestIndex].push(...chunk.items);
     }
     return {
         filledColumns,
@@ -78,44 +166,51 @@ function mergeAnchors(baseAnchors, newAnchors, tolerance = COL_X_TOLERANCE * 8) 
     return merged.sort((a, b) => a - b);
 }
 
-function buildRowInfo(row) {
-    const sorted = [...row]
-        .filter(item => item.str?.trim())
-        .sort((a, b) => a.x - b.x);
-    return {
-        items: sorted,
-        anchors: clusterAnchors(sorted.map(item => item.x)),
-        yTop: sorted.length ? Math.min(...sorted.map(item => item.yTop)) : 0,
-        yBottom: sorted.length ? Math.max(...sorted.map(item => item.yTop + (item.h || 12))) : 0,
-    };
-}
-
 function isSentenceLine(text) {
     const line = text.trim();
     return /[.!?。！？]["'”’)]?$/u.test(line) && line.split(/\s+/).length >= 4;
 }
 
-function hasTwoProseLanes(rows) {
-    const spans = rows.flatMap(row => row.items).sort((a, b) => a.x - b.x);
-    let right = spans[0].x;
-    let gutter;
-    for (const span of spans) {
-        if (span.x - right >= MIN_COLUMN_GUTTER_PT) {
-            if (gutter !== undefined) return false;
-            gutter = (right + span.x) / 2;
-        }
-        right = Math.max(right, span.x + span.w);
-    }
-    if (gutter === undefined) return false;
+function isProseLikeCell(text) {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    const words = trimmed.split(/\s+/);
+    if (words.length < 4) return false;
+    const lowerWords = words.filter(word => /[a-z\u00e0-\u024f]/u.test(word)).length;
+    return lowerWords >= 2 && trimmed.length >= 20;
+}
 
-    let leftSentences = 0;
-    let rightSentences = 0;
-    for (const { items } of rows) {
-        const split = items.findIndex(item => item.x > gutter);
-        if (split === -1) continue;
-        if (isSentenceLine(items.slice(0, split).map(item => item.str).join(' '))) leftSentences++;
-        if (isSentenceLine(items.slice(split).map(item => item.str).join(' '))) rightSentences++;
-        if (leftSentences >= 2 && rightSentences >= 2) return true;
+function looksLikeMultiColumnProse(grid, numericCellRatio) {
+    if (numericCellRatio >= 0.22) return false;
+    const numCols = grid[0]?.length || 0;
+    if (numCols < 2) return false;
+
+    let proseCols = 0;
+    let sentenceCols = 0;
+    for (let col = 0; col < numCols; col += 1) {
+        const colVals = grid.map(row => (row[col] || '').trim()).filter(Boolean);
+        if (colVals.length < 2) continue;
+        const proseCount = colVals.filter(isProseLikeCell).length;
+        const sentenceCount = colVals.filter(isSentenceLine).length;
+        const avgWords = colVals.reduce((sum, value) => sum + value.split(/\s+/).length, 0) / colVals.length;
+        const avgChars = colVals.reduce((sum, value) => sum + value.length, 0) / colVals.length;
+        if ((proseCount / colVals.length >= 0.45 && avgWords >= 4.0) || (avgChars >= 28 && avgWords >= 4.5)) {
+            proseCols += 1;
+        }
+        if (sentenceCount >= 2) {
+            sentenceCols += 1;
+        }
+    }
+    if (proseCols >= 2 || sentenceCols >= 2) return true;
+
+    const populated = grid.flat().map(value => value.trim()).filter(Boolean);
+    if (populated.length >= 4) {
+        const totalWords = populated.reduce((sum, value) => sum + value.split(/\s+/).length, 0);
+        const avgWordsAll = totalWords / populated.length;
+        const longCells = populated.filter(isProseLikeCell).length / populated.length;
+        if (numericCellRatio < 0.15 && avgWordsAll >= 5.5 && longCells >= 0.5) {
+            return true;
+        }
     }
     return false;
 }
@@ -124,17 +219,20 @@ export function estimateTableLikelihood(items) {
     if (items.length < TABLE_MIN_ROWS * TABLE_MIN_COLS) {
         return 0;
     }
+    const medH = medianHeight(items);
     const rows = groupItemsIntoRows(items);
     if (rows.length < TABLE_MIN_ROWS) {
         return 0;
     }
-    const anchors = clusterAnchors(rows.flatMap(row => row.map(item => item.x)));
+    const rowChunks = rows.map(row => buildRowChunks(row, medH)).filter(chunks => chunks.length > 0);
+    if (rowChunks.length < TABLE_MIN_ROWS) {
+        return 0;
+    }
+    const anchors = clusterAnchors(rowChunks.flatMap(chunks => chunks.map(chunk => chunk.x)));
     if (anchors.length < TABLE_MIN_COLS) {
         return 0;
     }
-    const rowScores = rows.map(row => {
-        return mapRowToAnchors(row, anchors).coverage;
-    });
+    const rowScores = rowChunks.map(chunks => mapChunksToAnchors(chunks, anchors).coverage);
     return rowScores.reduce((sum, score) => sum + score, 0) / rowScores.length;
 }
 
@@ -244,7 +342,24 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
             return { tables: [...left.tables, ...right.tables], nonTableItems: [...left.nonTableItems, ...right.nonTableItems], spreadBoundary: middle };
         }
     }
-    const rowInfos = groupItemsIntoRows(items).map(buildRowInfo).filter(row => row.items.length > 0);
+
+    const medH = medianHeight(items);
+    const anchorClusterTol = Math.max(COL_X_TOLERANCE, Math.min(medH * 0.8, 14));
+    const mapTol = COL_X_TOLERANCE * 8;
+    const mergeTol = COL_X_TOLERANCE * 8;
+
+    const rowInfos = groupRowsScaled(items, medH).map(row => {
+        const sorted = [...row].filter(item => item.str?.trim()).sort((a, b) => a.x - b.x);
+        const chunks = buildRowChunks(sorted, medH);
+        return {
+            items: sorted,
+            chunks,
+            anchors: clusterAnchors(chunks.map(chunk => chunk.x), anchorClusterTol),
+            yTop: sorted.length ? Math.min(...sorted.map(item => item.yTop)) : 0,
+            yBottom: sorted.length ? Math.max(...sorted.map(item => item.yTop + (item.h || medH))) : 0,
+        };
+    }).filter(row => row.items.length > 0);
+
     if (rowInfos.length < TABLE_MIN_ROWS) {
         return { tables: [], nonTableItems: items };
     }
@@ -269,41 +384,57 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
         const tableRows = [start];
         while (nextIndex < rowInfos.length) {
             const candidate = rowInfos[nextIndex];
-            const mapped = mapRowToAnchors(candidate.items, tableAnchors);
+            const prevRow = tableRows.at(-1);
+            if (candidate.yTop - prevRow.yBottom > Math.max(48, medH * 4.5)) {
+                break;
+            }
+            const mapped = mapChunksToAnchors(candidate.chunks, tableAnchors, mapTol);
             const candidateHasColumns = candidate.anchors.length >= 2;
             const candidateText = candidate.items.map(item => item.str).join(' ').trim();
             const candidateLooksLikeContinuation = mapped.filledColumns.size >= 1
                 && /^[a-z0-9<>=!&|()[\]{}"'.,/-]/.test(candidateText);
-            const candidateLooksTableLike = candidateHasColumns && (
+            const candidateLooksTableLike = (candidateHasColumns && (
                 mapped.filledColumns.size >= 2
                 || (tableAnchors.length >= 3 && mapped.coverage >= TABLE_MIN_COV)
-            )
+            ))
                 || (!candidateHasColumns && candidateLooksLikeContinuation);
             if (!candidateLooksTableLike) {
                 break;
             }
+            const nextAnchors = mergeAnchors(tableAnchors, candidate.anchors, mergeTol);
+            if (nextAnchors.length > Math.max(12, start.anchors.length * 3 + 4)) {
+                break;
+            }
             tableRows.push(candidate);
-            tableAnchors = mergeAnchors(tableAnchors, candidate.anchors);
+            tableAnchors = nextAnchors;
             nextIndex += 1;
         }
-        if (tableRows.length < TABLE_MIN_ROWS) {
+        if (tableRows.length < TABLE_MIN_ROWS || tableAnchors.length < TABLE_MIN_COLS) {
             nonTableItems.push(...tableRows.flatMap(row => row.items));
             rowIndex = nextIndex;
             continue;
         }
-        if (tableAnchors.length < TABLE_MIN_COLS) {
-            nonTableItems.push(...tableRows.flatMap(row => row.items));
-            rowIndex = nextIndex;
-            continue;
+
+        let activeAnchors = tableAnchors;
+        if (tableRows.length >= 4 && activeAnchors.length >= 4) {
+            const counts = new Array(activeAnchors.length).fill(0);
+            for (const row of tableRows) {
+                const mapped = mapChunksToAnchors(row.chunks, activeAnchors, mapTol);
+                for (const col of mapped.filledColumns) counts[col] += 1;
+            }
+            const kept = activeAnchors.filter((_, idx) => counts[idx] >= 2);
+            if (kept.length >= TABLE_MIN_COLS) {
+                activeAnchors = kept;
+            }
         }
-        const mappedRows = tableRows.map(row => mapRowToAnchors(row.items, tableAnchors));
+
+        const mappedRows = tableRows.map(row => mapChunksToAnchors(row.chunks, activeAnchors, mapTol));
         const grid = mappedRows.map(row => row.cells);
         const populated = grid.flat().map(value => value.trim()).filter(Boolean);
+        const totalCells = grid.length * activeAnchors.length;
+        const fillDensity = totalCells > 0 ? populated.length / totalCells : 0;
         const numericRatio = populated.filter(value => /(?:^|\s)[+-]?(?:\d+[.,]?\d*|\d*\.\d+)%?(?:\s|$)/.test(value)).length / Math.max(1, populated.length);
-        const sideBySideProse = populated.filter(value => NATIVE_NUMBER.test(value) && /\p{Nd}/u.test(value)).length < populated.length * 0.2
-            && (tableAnchors.length === 2
-                ? [0, 1].every(column => grid.filter(row => isSentenceLine(row[column])).length >= 2)
-                : hasTwoProseLanes(tableRows));
+        const strictNumericRatio = populated.filter(value => NATIVE_NUMBER.test(value) && /\p{Nd}/u.test(value)).length / Math.max(1, populated.length);
         const alignedRowRatio = mappedRows.filter(row => row.filledColumns.size >= 2).length / Math.max(1, mappedRows.length);
         const tocRowRatio = grid.filter(row => {
             const joined = row.join(' ').replace(/\s+/g, ' ').trim();
@@ -317,7 +448,20 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
         const tableBox = unionBBoxes(tableRows.flatMap(row => row.items).map(item => item.bbox).filter(Boolean), viewport?.width, viewport?.height);
         const crossesSpread = viewport?.width > viewport?.height * 1.25 && tableBox
             && tableBox.x < viewport.width / 2 && tableBox.x + tableBox.width > viewport.width / 2;
-        if (alignedRowRatio < TABLE_MIN_COV || (tableAnchors.length === 2 && numericRatio < 0.2) || sideBySideProse || tocRowRatio >= 0.5 || tocCellRatio >= 0.5 || bulletRowRatio >= 0.5 || crossesSpread) {
+
+        const tooSparse = (activeAnchors.length >= 7 && numericRatio < 0.25 && fillDensity < 0.65)
+            || (activeAnchors.length >= 6 && fillDensity < 0.45)
+            || (activeAnchors.length >= 4 && fillDensity < 0.36);
+        const multiColProse = looksLikeMultiColumnProse(grid, strictNumericRatio);
+
+        if (alignedRowRatio < TABLE_MIN_COV
+            || (activeAnchors.length === 2 && numericRatio < 0.2)
+            || multiColProse
+            || tooSparse
+            || tocRowRatio >= 0.5
+            || tocCellRatio >= 0.5
+            || bulletRowRatio >= 0.5
+            || crossesSpread) {
             nonTableItems.push(...tableRows.flatMap(row => row.items));
             rowIndex = nextIndex;
             continue;
@@ -339,10 +483,6 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
         nonTableItems,
     };
 }
-
-const NATIVE_NUMBER = /^(?:[+−-]?[(]?\p{Sc}?(?:\p{Nd}+(?:[.,]\p{Nd}+)*|[.,]\p{Nd}+)(?:[%‰]|[)])?|[—–-])$/u;
-const MISSING_VALUE = /^N(?:[/.]?A|[/.]?M)\.?$/i;
-const RIGHT_EDGE_TOLERANCE = 3;
 
 function readRightAlignedTable(rows, start, viewport) {
     const header = rows[start].items;
@@ -379,8 +519,17 @@ function readRightAlignedTable(rows, start, viewport) {
     }
     if (grid.length < 4) return null;
     const cells = grid.map(row => row.items.map(item => ({ text: item.str, bbox: item.bbox })));
-    return { end, table: { rows: cells.map(row => row.map(cell => cell.text)), cells, headerRows: 1,
-        bbox: unionBBoxes(cells.flat().map(cell => cell.bbox), viewport?.width, viewport?.height), yTop: rows[start].yTop, yBottom: grid.at(-1).yBottom } };
+    return {
+        end,
+        table: {
+            rows: cells.map(row => row.map(cell => cell.text)),
+            cells,
+            headerRows: 1,
+            bbox: unionBBoxes(cells.flat().map(cell => cell.bbox), viewport?.width, viewport?.height),
+            yTop: rows[start].yTop,
+            yBottom: grid.at(-1).yBottom,
+        },
+    };
 }
 
 export function pageLooksBlank(profile) {

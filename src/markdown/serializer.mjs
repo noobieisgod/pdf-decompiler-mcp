@@ -1,7 +1,7 @@
 import { fingerprint } from '../core/crypto.mjs';
 
 export const MARKDOWN_FORMAT_VERSION = 1;
-export const MARKDOWN_SERIALIZER_REVISION = 2;
+export const MARKDOWN_SERIALIZER_REVISION = 3;
 
 const SAFE_EXTERNAL_SCHEMES = new Set(['https:', 'http:', 'mailto:']);
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -15,17 +15,19 @@ function escapeHtml(value) {
 }
 
 function escapeInline(value) {
-    return escapeHtml(value)
-        .replace(/([\\`*_[\]{}()#+|>~])/g, '\\$1')
+    return clean(value)
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replace(/([\\`*_[\]{}|~])/g, '\\$1')
         .replace(/\n+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .replace(/^-(?=\s|[\s-]*$)/, '\\$&')
+        .replace(/^([#+-])(?=\s|[\s-]*$)/, '\\$1')
         .replace(/^(\d{1,9})\.(?=\s|$)/, '$1\\.');
 }
 
 function escapeTableCell(value) {
-    return escapeHtml(value).replaceAll('|', '&#124;').replaceAll('\n', '<br>');
+    return clean(value).replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '&#124;').replaceAll('\n', '<br>');
 }
 
 function safeUrl(value) {

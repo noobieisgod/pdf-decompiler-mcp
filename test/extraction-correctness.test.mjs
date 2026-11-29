@@ -403,3 +403,63 @@ test('public parser code schema rejects arbitrary backend strings', () => {
     assert.equal(ParserErrorCodeSchema.safeParse('PDF_INVALID_XREF').success, true);
     assert.equal(ParserErrorCodeSchema.safeParse('backend said bad xref').success, false);
 });
+
+test('three-column word-level prose stays out of tables and preserves column reading order and spans', () => {
+    const viewport = { width: 620, height: 800 };
+    const cols = [
+        { x: 40, lines: ['First column explains how', 'recursive cuts separate', 'narrow newspaper columns', 'without merging lines across', 'adjacent gutters cleanly.'] },
+        { x: 230, lines: ['Second column continues the', 'article body after the first', 'column finishes its bottom', 'line and preserves paragraph', 'cohesion inside the column.'] },
+        { x: 420, lines: ['Third column finishes the', 'page after the middle column', 'and keeps every word span', 'intact with valid bounding', 'boxes and exact order.'] },
+    ];
+    const items = [];
+    for (let row = 0; row < 5; row += 1) {
+        const yTop = 80 + row * 12;
+        for (const col of cols) {
+            let cursor = col.x;
+            for (const word of col.lines[row].split(' ')) {
+                const w = word.length * 4.5;
+                items.push({ str: word, x: cursor, yTop, w, h: 9, bbox: { x: cursor, y: yTop, width: w, height: 9 } });
+                cursor += w + 3.5;
+            }
+        }
+    }
+    const detected = detectTables(items, viewport);
+    assert.equal(detected.tables.length, 0);
+    const { blocks } = buildTextBlocks(detected.nonTableItems, viewport);
+    const joined = blocks.map(block => block.text).join('\n');
+    const idx1 = joined.indexOf('First column explains');
+    const idx2 = joined.indexOf('Second column continues');
+    const idx3 = joined.indexOf('Third column finishes');
+    assert.ok(idx1 >= 0 && idx2 > idx1 && idx3 > idx2, `Expected 3-column reading order, got:\n${joined}`);
+    assert.equal(blocks.reduce((sum, block) => sum + block.spans.length, 0), items.length);
+});
+
+test('mid-page spanning banners partition upper and lower columns and drop caps do not swallow body lines', () => {
+    const viewport = { width: 600, height: 800 };
+    const span = (str, x, yTop, w, h = 10) => ({ str, x, yTop, w, h, bbox: { x, y: yTop, width: w, height: h } });
+    const items = [
+        // Upper 2-column band
+        span('Upper left line one', 50, 80, 180), span('Upper right line one', 320, 80, 180),
+        span('Upper left line two', 50, 94, 180), span('Upper right line two', 320, 94, 180),
+        // Mid-page wide spanning banner
+        span('Wide mid-page spanning banner across both columns', 50, 140, 460, 13),
+        // Lower 2-column band with giant section numeral on far left
+        span('3', 18, 180, 24, 52),
+        span('Lower left line one', 50, 184, 180), span('Lower right line one', 320, 184, 180),
+        span('Lower left line two', 50, 198, 180), span('Lower right line two', 320, 198, 180),
+    ];
+    const { blocks } = buildTextBlocks(items, viewport);
+    const joined = blocks.map(block => block.text).join('\n');
+    const order = [
+        'Upper left line one', 'Upper left line two',
+        'Upper right line one', 'Upper right line two',
+        'Wide mid-page spanning banner',
+        'Lower left line one', 'Lower left line two',
+        'Lower right line one', 'Lower right line two',
+    ].map(needle => joined.indexOf(needle));
+    for (let i = 1; i < order.length; i += 1) {
+        assert.ok(order[i - 1] >= 0 && order[i] > order[i - 1], `Out-of-order at index ${i}:\n${joined}`);
+    }
+    assert.ok(!joined.includes('3Lower left'), 'Giant numeral must not swallow adjacent body lines');
+    assert.equal(blocks.reduce((sum, block) => sum + block.spans.length, 0), items.length);
+});

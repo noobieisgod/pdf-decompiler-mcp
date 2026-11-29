@@ -54,6 +54,8 @@ Extraction revision 25 allows a small label indent and a slightly wider final he
 
 Extraction revision 26 retries one borderless table crop when a numeric cell has low confidence. A replacement can add a sign when its digits, punctuation, and position agree with the first reading. The cell box covers the sign and the table retains its uncertainty warning.
 
+Extraction revision 32 merges horizontally contiguous native spans into visual cell chunks before table anchoring, rejects wide sparse or multi-column prose grids as tables, replaces fixed-point two-column ordering with font-scaled recursive XY-Cut++ spatial segmentation prior to paragraph merging, propagates `spreadBoundary` for multi-table tagged spreads, and updates Markdown serializer revision 3 to stop double-escaping apostrophes while preserving HTML tag and Markdown link/image injection escapes. See [Layout experiments](LAYOUT-EXPERIMENTS.md).
+
 ## Canonical identity contract
 
 Identifiers are identical when the PDF bytes, schema version, extractor version, relevant configuration fingerprint, dependency fingerprint, and deterministic dependency behavior are identical. Ordinal element IDs are not promised to survive extractor, schema, dependency, or relevant configuration changes. Content and location fingerprints supplement ordinals for comparison without enlarging the public ID.

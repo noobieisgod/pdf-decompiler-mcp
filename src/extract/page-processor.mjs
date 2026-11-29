@@ -275,6 +275,13 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             const tableMcids = new Set(structTables.flatMap(table => [...table.mcids]));
             tables = structTables;
             nonTableItems = bodyItems.filter(item => item.mcid == null || !tableMcids.has(item.mcid));
+            if (viewport.width > viewport.height * 1.25 && structTables.length >= 2) {
+                const middle = viewport.width / 2;
+                const leftTables = structTables.some(table => table.bbox && table.bbox.x + table.bbox.width <= middle + 2);
+                const rightTables = structTables.some(table => table.bbox && table.bbox.x >= middle - 2);
+                const crosses = structTables.some(table => table.bbox && table.bbox.x < middle - 2 && table.bbox.x + table.bbox.width > middle + 2);
+                if (leftTables && rightTables && !crosses) spreadBoundary = middle;
+            }
         } else {
             const equationItems = new Set(bodyItems.filter(({ bbox }) => bbox && fractions.some(box =>
                 bbox.x >= box.x && bbox.x + bbox.width <= box.x + box.width && bbox.y >= box.y && bbox.y + bbox.height <= box.y + box.height)));

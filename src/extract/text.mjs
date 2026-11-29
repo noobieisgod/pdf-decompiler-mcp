@@ -1,10 +1,4 @@
-import {
-    CAPTION_MAX_DIST,
-    MIN_COLUMN_GUTTER_LINE_COUNT,
-    MIN_COLUMN_GUTTER_PAGE_HEIGHT_RATIO,
-    MIN_COLUMN_GUTTER_PT,
-    SPANNING_BLOCK_WIDTH_RATIO,
-} from '../config/constants.mjs';
+import { CAPTION_MAX_DIST } from '../config/constants.mjs';
 import { unionBBoxes } from '../model/geometry.mjs';
 
 export function getTextStats(items) {
@@ -22,43 +16,33 @@ export function getTextStats(items) {
     };
 }
 
-function buildTextLines(items) {
-    if (items.length === 0) {
-        return [];
-    }
-    const sorted = [...items].sort((a, b) => {
-        const dy = a.yTop - b.yTop;
-        return Math.abs(dy) > 4 ? dy : a.x - b.x;
-    });
-    const lines = [];
-    let current = [];
-    let currentY = sorted[0].yTop;
-    for (const item of sorted) {
-        if (current.length > 0 && Math.abs(item.yTop - currentY) > 4) {
-            lines.push(current.sort((a, b) => a.x - b.x));
-            current = [];
+function medianValue(values, fallback) {
+    const clean = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+    return clean.length ? clean[Math.floor(clean.length / 2)] : fallback;
+}
+
+function geometryJoinLine(lineItems) {
+    let out = '';
+    let prev = null;
+    for (const item of lineItems) {
+        const text = item.str;
+        if (!text || !text.trim()) continue;
+        if (prev) {
+            const prevRight = prev.x + (prev.w || prev.bbox?.width || 0);
+            const gap = item.x - prevRight;
+            const localH = Math.min(prev.h || 10, item.h || 10) || 10;
+            const prevEndsSpace = /\s$/.test(prev.str);
+            const currStartsSpace = /^\s/.test(text);
+            const currStartsTightPunct = /^[,.;:!?)}\]]/.test(text.trim());
+            const prevEndsTightOpen = /[({\[]$/.test(prev.str.trim());
+            const needSpace = prevEndsSpace || currStartsSpace
+                || (gap > Math.max(0.8, localH * (currStartsTightPunct || prevEndsTightOpen ? 0.28 : 0.12)));
+            if (needSpace && !out.endsWith(' ')) out += ' ';
         }
-        current.push(item);
-        currentY = current.length === 1 ? item.yTop : Math.min(currentY, item.yTop);
+        out += text.trim();
+        prev = item;
     }
-    if (current.length > 0) {
-        lines.push(current.sort((a, b) => a.x - b.x));
-    }
-    return lines.flatMap(line => {
-        const segments = [];
-        let segment = [];
-        for (const item of line) {
-            const previous = segment.at(-1);
-            const gap = previous ? item.x - (previous.x + (previous.w || 0)) : 0;
-            if (previous && gap >= MIN_COLUMN_GUTTER_PT) {
-                segments.push(segment);
-                segment = [];
-            }
-            segment.push(item);
-        }
-        if (segment.length) segments.push(segment);
-        return segments;
-    });
+    return out.replace(/\s+/g, ' ').trim();
 }
 
 function classifyBlock(text) {
@@ -87,6 +71,518 @@ function classifyBlock(text) {
     return { role: 'text', roleConfidence: 1 };
 }
 
+function buildLineSegments(rawItems, viewport, joinLine) {
+    const items = rawItems.filter(item => item.str && item.str.trim());
+    if (!items.length) return { segments: [], medH: 10 };
+    const sourceIndices = new Map();
+    for (let i = items.length - 1; i >= 0; i -= 1) sourceIndices.set(items[i], i);
+
+    const medH = medianValue(items.map(item => item.h || item.bbox?.height), 10);
+    const baseYTol = Math.max(1.8, Math.min(medH * 0.42, 10));
+
+    const sorted = [...items].sort((a, b) => {
+        const dy = a.yTop - b.yTop;
+        return Math.abs(dy) > baseYTol ? dy : a.x - b.x;
+    });
+
+    const rows = [];
+    let current = [];
+    let anchorTop = sorted[0].yTop;
+    let anchorH = sorted[0].h || sorted[0].bbox?.height || medH;
+    let anchorBottom = anchorTop + anchorH;
+    for (const item of sorted) {
+        const itemH = item.h || item.bbox?.height || medH;
+        const itemTop = item.yTop;
+        const itemBottom = itemTop + itemH;
+        const itemCy = (itemTop + itemBottom) / 2;
+        const vOverlap = Math.min(anchorBottom, itemBottom) - Math.max(anchorTop, itemTop);
+        const minH = Math.min(anchorH, itemH);
+        const isSmallScript = anchorH <= medH * 1.8 && itemH < anchorH * 0.75 && item.str.trim().length <= 6
+            && itemCy >= anchorTop - anchorH * 0.15 && itemCy <= anchorBottom + anchorH * 0.25;
+        const overlapsExistingX = current.some(existing => {
+            const exRight = existing.x + (existing.w || existing.bbox?.width || 0);
+            const itRight = item.x + (item.w || item.bbox?.width || 0);
+            return Math.min(exRight, itRight) - Math.max(existing.x, item.x) > 1
+                && Math.abs(existing.yTop - itemTop) > Math.max(1.8, Math.min(existing.h || medH, itemH) * 0.45);
+        });
+        const sameLine = current.length > 0 && !overlapsExistingX && (
+            (Math.abs(itemTop - anchorTop) <= Math.max(1.8, Math.min(minH * 0.48, baseYTol)) && vOverlap > 0)
+            || (vOverlap >= minH * 0.65 && Math.abs(itemTop - anchorTop) <= Math.max(2.5, Math.min(minH * 0.55, 10)))
+            || isSmallScript
+        );
+        if (current.length > 0 && !sameLine) {
+            rows.push(current.sort((a, b) => a.x - b.x));
+            current = [];
+        }
+        current.push(item);
+        if (current.length === 1) {
+            anchorTop = itemTop;
+            anchorH = itemH;
+            anchorBottom = itemBottom;
+        }
+    }
+    if (current.length > 0) rows.push(current.sort((a, b) => a.x - b.x));
+
+    const pageW = viewport?.width || 600;
+    const rawSegments = [];
+    for (const row of rows) {
+        const rowH = medianValue(row.map(item => item.h || item.bbox?.height), medH);
+        const segGap = Math.max(4.5, Math.min(rowH * 0.92, Math.max(16, pageW * 0.03)));
+        let seg = [];
+        for (const item of row) {
+            const prev = seg.at(-1);
+            const gap = prev ? item.x - (prev.x + (prev.w || prev.bbox?.width || 0)) : 0;
+            if (prev && gap >= segGap) {
+                rawSegments.push(seg);
+                seg = [];
+            }
+            seg.push(item);
+        }
+        if (seg.length) rawSegments.push(seg);
+    }
+
+    const segments = [];
+    for (const lineItems of rawSegments) {
+        const text = joinLine(lineItems).replace(/\s+/g, ' ').trim();
+        if (!text) continue;
+        const bbox = unionBBoxes(lineItems.map(item => item.bbox).filter(Boolean), viewport?.width, viewport?.height);
+        const x = bbox?.x ?? Math.min(...lineItems.map(item => item.x));
+        const yTop = bbox?.y ?? Math.min(...lineItems.map(item => item.yTop));
+        const yBottom = bbox ? bbox.y + bbox.height : Math.max(...lineItems.map(item => item.yTop + (item.h || medH)));
+        const width = bbox ? bbox.width : Math.max(0, Math.max(...lineItems.map(item => item.x + (item.w || 0))) - x);
+        const height = Math.max(0.5, yBottom - yTop);
+        const fontSize = medianValue(lineItems.map(item => item.h || item.bbox?.height), medH);
+        const maxFontSize = Math.max(...lineItems.map(item => item.h || item.bbox?.height || 0), medH);
+        const sourceIndex = Math.min(...lineItems.map(item => sourceIndices.get(item)));
+        segments.push({
+            text,
+            bbox: bbox || { x, y: yTop, width, height },
+            x,
+            right: x + width,
+            yTop,
+            yBottom,
+            width,
+            height,
+            fontSize,
+            maxFontSize,
+            spans: lineItems,
+            sourceIndex,
+        });
+    }
+
+    return { segments, medH };
+}
+
+function regionBounds(segments) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const segment of segments) {
+        if (segment.x < minX) minX = segment.x;
+        if (segment.yTop < minY) minY = segment.yTop;
+        if (segment.right > maxX) maxX = segment.right;
+        if (segment.yBottom > maxY) maxY = segment.yBottom;
+    }
+    return { x: minX, y: minY, right: maxX, bottom: maxY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
+}
+
+function findVerticalCutByEdges(segments) {
+    const sorted = [...segments].sort((a, b) => a.x - b.x || a.right - b.right);
+    let largestGap = 0;
+    let cutPos = 0;
+    let prevRight = null;
+    for (const segment of sorted) {
+        if (prevRight !== null && segment.x > prevRight) {
+            const gap = segment.x - prevRight;
+            if (gap > largestGap) {
+                largestGap = gap;
+                cutPos = (prevRight + segment.x) / 2;
+            }
+        }
+        prevRight = prevRight === null ? segment.right : Math.max(prevRight, segment.right);
+    }
+    return { pos: cutPos, gap: largestGap, start: cutPos - largestGap / 2, end: cutPos + largestGap / 2 };
+}
+
+function findBestVerticalCut(segments, minVGap) {
+    if (segments.length < 2) return { pos: 0, gap: 0, start: 0, end: 0 };
+    const edgeCut = findVerticalCutByEdges(segments);
+    if (edgeCut.gap >= minVGap) return edgeCut;
+
+    if (segments.length >= 4) {
+        const bounds = regionBounds(segments);
+        const narrowThresh = bounds.width * 0.1;
+        const wide = segments.filter(segment => segment.width >= narrowThresh);
+        if (wide.length >= 2 && wide.length < segments.length) {
+            const wideCut = findVerticalCutByEdges(wide);
+            if (wideCut.gap > edgeCut.gap && wideCut.gap >= minVGap) {
+                return wideCut;
+            }
+        }
+    }
+    return edgeCut;
+}
+
+function findSoftVerticalGutter(segments, minVGap, medH) {
+    if (segments.length < 8) return null;
+    const bounds = regionBounds(segments);
+    if (bounds.width < medH * 12) return null;
+    const step = Math.max(1, Math.min(medH * 0.25, 2));
+    const bins = Math.ceil(bounds.width / step);
+    if (bins < 10 || bins > 4000) return null;
+    const counts = new Int32Array(bins);
+    for (const segment of segments) {
+        const i0 = Math.max(0, Math.floor((segment.x - bounds.x) / step));
+        const i1 = Math.min(bins - 1, Math.floor((segment.right - bounds.x) / step));
+        for (let i = i0; i <= i1; i += 1) counts[i] += 1;
+    }
+    const maxCross = Math.max(1, Math.floor(segments.length * 0.10));
+    const minBins = Math.max(2, Math.ceil(minVGap / step));
+    let bestRun = null;
+    let runStart = -1;
+    for (let i = 0; i <= bins; i += 1) {
+        const open = i < bins && counts[i] <= maxCross;
+        if (open && runStart === -1) {
+            runStart = i;
+        } else if (!open && runStart !== -1) {
+            const runLen = i - runStart;
+            const g0 = bounds.x + runStart * step;
+            const g1 = bounds.x + i * step;
+            if (runLen >= minBins && (g0 - bounds.x) >= bounds.width * 0.12 && (bounds.right - g1) >= bounds.width * 0.12) {
+                const pos = (g0 + g1) / 2;
+                const gap = g1 - g0;
+                const crossing = segments.filter(segment => segment.x < g0 + 0.5 && segment.right > g1 - 0.5);
+                const crossingSet = new Set(crossing);
+                const left = segments.filter(segment => !crossingSet.has(segment) && segment.x + segment.width / 2 < pos);
+                const right = segments.filter(segment => !crossingSet.has(segment) && segment.x + segment.width / 2 >= pos);
+                if (left.length >= 4 && right.length >= 4 && crossing.length > 0 && crossing.length <= maxCross) {
+                    const lb = regionBounds(left);
+                    const rb = regionBounds(right);
+                    const vOverlap = Math.min(lb.bottom, rb.bottom) - Math.max(lb.y, rb.y);
+                    if (vOverlap >= Math.max(medH * 3, Math.min(lb.height, rb.height) * 0.35)) {
+                        const score = gap / (1 + crossing.length);
+                        if (!bestRun || score > bestRun.score) {
+                            bestRun = { pos, gap, g0, g1, crossing, left, right, score };
+                        }
+                    }
+                }
+            }
+            runStart = -1;
+        }
+    }
+    return bestRun;
+}
+
+function findHorizontalGaps(segments) {
+    const sorted = [...segments].sort((a, b) => a.yTop - b.yTop || a.yBottom - b.yBottom);
+    const gaps = [];
+    let prevBottom = null;
+    for (const segment of sorted) {
+        if (prevBottom !== null && segment.yTop > prevBottom) {
+            const gap = segment.yTop - prevBottom;
+            const pos = (prevBottom + segment.yTop) / 2;
+            gaps.push({ pos, gap, start: prevBottom, end: segment.yTop });
+        }
+        prevBottom = prevBottom === null ? segment.yBottom : Math.max(prevBottom, segment.yBottom);
+    }
+    return gaps;
+}
+
+function findBestHorizontalCut(segments) {
+    if (segments.length < 2) return { pos: 0, gap: 0, start: 0, end: 0 };
+    const gaps = findHorizontalGaps(segments);
+    let best = { pos: 0, gap: 0, start: 0, end: 0 };
+    for (const gap of gaps) {
+        if (gap.gap > best.gap) best = gap;
+    }
+    return best;
+}
+
+function splitVertical(segments, cutX) {
+    const left = [];
+    const right = [];
+    for (const segment of segments) {
+        const cx = segment.x + segment.width / 2;
+        if (cx < cutX) left.push(segment);
+        else right.push(segment);
+    }
+    return [left, right].filter(group => group.length > 0);
+}
+
+function splitHorizontal(segments, cutY) {
+    const above = [];
+    const below = [];
+    for (const segment of segments) {
+        const cy = segment.yTop + segment.height / 2;
+        if (cy < cutY) above.push(segment);
+        else below.push(segment);
+    }
+    return [above, below].filter(group => group.length > 0);
+}
+
+function verticalCutIsStrongColumnSplit(segments, vCut, hCut, medH) {
+    const [left, right] = splitVertical(segments, vCut.pos);
+    if (!left || !right) return false;
+    const lb = regionBounds(left);
+    const rb = regionBounds(right);
+    const vOverlap = Math.min(lb.bottom, rb.bottom) - Math.max(lb.y, rb.y);
+    const minColH = Math.min(lb.height, rb.height);
+    if (vOverlap < Math.max(medH * 0.5, 2) && minColH > medH * 2) return false;
+
+    if (left.length < 2 || right.length < 2) return false;
+    if (!hCut || hCut.gap <= 0) return true;
+
+    let leftAbove = null;
+    let leftBelow = null;
+    let rightAbove = null;
+    let rightBelow = null;
+    for (const segment of left) {
+        const cy = segment.yTop + segment.height / 2;
+        if (cy < hCut.pos) leftAbove = !leftAbove || segment.yBottom > leftAbove.yBottom ? segment : leftAbove;
+        else leftBelow = !leftBelow || segment.yTop < leftBelow.yTop ? segment : leftBelow;
+    }
+    for (const segment of right) {
+        const cy = segment.yTop + segment.height / 2;
+        if (cy < hCut.pos) rightAbove = !rightAbove || segment.yBottom > rightAbove.yBottom ? segment : rightAbove;
+        else rightBelow = !rightBelow || segment.yTop < rightBelow.yTop ? segment : rightBelow;
+    }
+    if (leftAbove && leftBelow && rightAbove && rightBelow) {
+        const leftGap = leftBelow.yTop - leftAbove.yBottom;
+        const rightGap = rightBelow.yTop - rightAbove.yBottom;
+        const maxParaGap = Math.max(medH * 2.5, vCut.gap * 1.4);
+        if (leftGap <= maxParaGap && rightGap <= maxParaGap) {
+            return true;
+        }
+    }
+
+    const shorterBottom = Math.min(lb.bottom, rb.bottom);
+    if (shorterBottom <= hCut.start + 1) {
+        const longer = lb.bottom > rb.bottom ? left : right;
+        const longerBelow = longer.filter(segment => segment.yTop + segment.height / 2 >= hCut.pos);
+        const longerAbove = longer.filter(segment => segment.yTop + segment.height / 2 < hCut.pos);
+        if (longerAbove.length >= 2 && longerBelow.length >= 1 && hCut.gap < Math.max(36, medH * 3.5)) {
+            return true;
+        }
+    }
+
+    return vCut.gap >= hCut.gap;
+}
+
+function recursiveSegmentRegions(segments, medH, pageWidth, depth = 0) {
+    if (segments.length <= 1 || depth > 24) {
+        return segments.length ? [segments] : [];
+    }
+
+    const bounds = regionBounds(segments);
+    const minVGap = Math.max(4.5, Math.min(medH * 0.80, 16));
+    const minHGap = Math.max(3.5, medH * 0.55);
+
+    const vCut = findBestVerticalCut(segments, minVGap);
+    const hCut = findBestHorizontalCut(segments);
+
+    const hasValidV = vCut.gap >= minVGap;
+    const hasValidH = hCut.gap >= minHGap;
+
+    if (hasValidV && hasValidH) {
+        if (verticalCutIsStrongColumnSplit(segments, vCut, hCut, medH)) {
+            const groups = splitVertical(segments, vCut.pos);
+            if (groups.length > 1) {
+                return groups.flatMap(group => recursiveSegmentRegions(group, medH, pageWidth, depth + 1));
+            }
+        }
+        const groups = splitHorizontal(segments, hCut.pos);
+        if (groups.length > 1) {
+            return groups.flatMap(group => recursiveSegmentRegions(group, medH, pageWidth, depth + 1));
+        }
+    } else if (hasValidV) {
+        const [left, right] = splitVertical(segments, vCut.pos);
+        if (left && right) {
+            const lb = regionBounds(left);
+            const rb = regionBounds(right);
+            const vOverlap = Math.min(lb.bottom, rb.bottom) - Math.max(lb.y, rb.y);
+            if (vOverlap >= -medH * 0.25 && (left.length >= 2 || right.length >= 2 || vOverlap > 0)) {
+                return [left, right].flatMap(group => recursiveSegmentRegions(group, medH, pageWidth, depth + 1));
+            }
+        }
+    } else if (hasValidH) {
+        const hGaps = findHorizontalGaps(segments).filter(gap => gap.gap >= minHGap);
+        let chosenH = hCut;
+        if (hGaps.length >= 2 && bounds.width >= pageWidth * 0.45) {
+            // Scan top-down for the first gap isolating a top spanning band above columns,
+            // and bottom-up for the last gap isolating a bottom spanning band below columns.
+            let topCandidate = null;
+            for (const cand of hGaps) {
+                const [above, below] = splitHorizontal(segments, cand.pos);
+                if (!above || !below) continue;
+                const aV = above.length >= 4 ? findBestVerticalCut(above, minVGap) : { gap: 0 };
+                const bV = below.length >= 4 ? findBestVerticalCut(below, minVGap) : { gap: 0 };
+                if (aV.gap < minVGap && above.some(segment => segment.width >= bounds.width * 0.55) && bV.gap >= minVGap) {
+                    topCandidate = { cand, spanCount: above.length };
+                    break;
+                }
+            }
+            let bottomCandidate = null;
+            for (let idx = hGaps.length - 1; idx >= 0; idx -= 1) {
+                const cand = hGaps[idx];
+                const [above, below] = splitHorizontal(segments, cand.pos);
+                if (!above || !below) continue;
+                const aV = above.length >= 4 ? findBestVerticalCut(above, minVGap) : { gap: 0 };
+                const bV = below.length >= 4 ? findBestVerticalCut(below, minVGap) : { gap: 0 };
+                if (bV.gap < minVGap && below.some(segment => segment.width >= bounds.width * 0.55) && aV.gap >= minVGap) {
+                    bottomCandidate = { cand, spanCount: below.length };
+                    break;
+                }
+            }
+            const picked = topCandidate && bottomCandidate
+                ? (topCandidate.cand.gap >= bottomCandidate.cand.gap ? topCandidate : bottomCandidate)
+                : (topCandidate || bottomCandidate);
+            if (picked && (picked.cand.gap >= chosenH.gap * 0.35 || picked.spanCount <= 8)) {
+                chosenH = picked.cand;
+            }
+        }
+        const groups = splitHorizontal(segments, chosenH.pos);
+        if (groups.length > 1) {
+            const aHasV = groups[0].length >= 2 && findBestVerticalCut(groups[0], minVGap).gap >= minVGap;
+            const bHasV = groups[1].length >= 2 && findBestVerticalCut(groups[1], minVGap).gap >= minVGap;
+            if (aHasV || bHasV || chosenH.gap >= Math.max(medH * 1.1, 8)) {
+                return groups.flatMap(group => recursiveSegmentRegions(group, medH, pageWidth, depth + 1));
+            }
+        }
+    }
+
+    const soft = findSoftVerticalGutter(segments, minVGap, medH);
+    if (soft) {
+        const crossingSorted = [...soft.crossing].sort((a, b) => (a.yTop + a.height / 2) - (b.yTop + b.height / 2) || a.x - b.x);
+        const crossingSet = new Set(crossingSorted);
+        const nonCrossing = segments.filter(segment => !crossingSet.has(segment));
+        const output = [];
+        let cursorY = -Infinity;
+        for (const cross of crossingSorted) {
+            const crossCy = cross.yTop + cross.height / 2;
+            const band = nonCrossing.filter(segment => {
+                const cy = segment.yTop + segment.height / 2;
+                return cy >= cursorY && cy < crossCy;
+            });
+            if (band.length) {
+                output.push(...recursiveSegmentRegions(band, medH, pageWidth, depth + 1));
+            }
+            output.push([cross]);
+            cursorY = crossCy;
+        }
+        const tail = nonCrossing.filter(segment => segment.yTop + segment.height / 2 >= cursorY);
+        if (tail.length) {
+            output.push(...recursiveSegmentRegions(tail, medH, pageWidth, depth + 1));
+        }
+        return output;
+    }
+
+    return [segments];
+}
+
+function mergeLeafRegionIntoBlocks(regionSegments, viewport, medH, joinLine) {
+    const baseYTol = Math.max(1.8, Math.min(medH * 0.45, 14));
+    const sorted = [...regionSegments].sort((a, b) => {
+        const dy = (a.yTop + a.height / 2) - (b.yTop + b.height / 2);
+        return Math.abs(dy) > baseYTol ? dy : a.x - b.x || a.sourceIndex - b.sourceIndex;
+    });
+
+    const lines = [];
+    for (const seg of sorted) {
+        const prev = lines.at(-1);
+        const minFont = prev ? Math.min(prev.fontSize, seg.fontSize) : 0;
+        const tol = prev ? Math.max(1.8, Math.min(minFont * 0.45, baseYTol)) : 0;
+        const horizontallySeparate = prev && (seg.x >= prev.right - minFont * 0.35 || prev.x >= seg.right - minFont * 0.35);
+        if (prev && horizontallySeparate && Math.abs(seg.yTop - prev.anchorTop) <= tol) {
+            const combinedSpans = [...prev.spans, ...seg.spans].sort((a, b) => a.x - b.x);
+            const bbox = unionBBoxes([prev.bbox, seg.bbox], viewport?.width, viewport?.height);
+            prev.spans = combinedSpans;
+            prev.text = joinLine(combinedSpans).replace(/\s+/g, ' ').trim();
+            prev.bbox = bbox;
+            prev.x = bbox?.x ?? Math.min(prev.x, seg.x);
+            prev.yTop = bbox?.y ?? Math.min(prev.yTop, seg.yTop);
+            prev.yBottom = bbox ? bbox.y + bbox.height : Math.max(prev.yBottom, seg.yBottom);
+            prev.right = prev.x + (bbox?.width ?? Math.max(prev.right - prev.x, seg.right - prev.x));
+            prev.width = prev.right - prev.x;
+            prev.height = prev.yBottom - prev.yTop;
+            prev.fontSize = Math.max(prev.fontSize, seg.fontSize);
+            prev.maxFontSize = Math.max(prev.maxFontSize, seg.maxFontSize);
+            prev.sourceIndex = Math.min(prev.sourceIndex, seg.sourceIndex);
+        } else {
+            lines.push({ ...seg, anchorTop: seg.yTop, spans: [...seg.spans] });
+        }
+    }
+
+    const blocks = [];
+    let current = null;
+    for (const line of lines) {
+        if (!current) {
+            current = {
+                text: line.text,
+                yTop: line.yTop,
+                yBottom: line.yBottom,
+                x: line.x,
+                right: line.right,
+                bboxes: [line.bbox],
+                spans: [...line.spans],
+                sourceIndex: line.sourceIndex,
+                fontSize: line.maxFontSize,
+                lastLineX: line.x,
+                lastLineFontSize: line.fontSize,
+            };
+            continue;
+        }
+        const gap = line.yTop - current.yBottom;
+        const localH = Math.min(current.lastLineFontSize, line.fontSize) || medH;
+        const maxParaGap = Math.max(6, Math.min(localH * 0.95, 16));
+        const xAlignTol = Math.max(16, Math.min(localH * 2.5, 36));
+        const aligned = Math.abs(line.x - current.x) <= xAlignTol || Math.abs(line.x - current.lastLineX) <= xAlignTol;
+        const sameScale = Math.max(current.lastLineFontSize, line.fontSize) <= Math.min(current.lastLineFontSize, line.fontSize) * 1.35;
+        const startsList = /^(?:\s*)(?:(?:\d+)[.)]|\d+(?:\.\d+)+|[-*+•●])\s+\S/.test(line.text);
+        const currentIsList = /^(?:\s*)(?:(?:\d+)[.)]|\d+(?:\.\d+)+|[-*+•●])\s+\S/.test(current.text);
+
+        if (gap >= -localH * 0.35 && gap <= maxParaGap && aligned && sameScale && !startsList && !currentIsList) {
+            current.text = `${current.text}\n${line.text}`;
+            current.yBottom = Math.max(current.yBottom, line.yBottom);
+            current.x = Math.min(current.x, line.x);
+            current.right = Math.max(current.right, line.right);
+            current.bboxes.push(line.bbox);
+            current.spans.push(...line.spans);
+            current.sourceIndex = Math.min(current.sourceIndex, line.sourceIndex);
+            current.fontSize = Math.max(current.fontSize, line.maxFontSize);
+            current.lastLineX = line.x;
+            current.lastLineFontSize = line.fontSize;
+        } else {
+            blocks.push({
+                ...current,
+                bbox: unionBBoxes(current.bboxes, viewport?.width, viewport?.height),
+                ...classifyBlock(current.text),
+            });
+            current = {
+                text: line.text,
+                yTop: line.yTop,
+                yBottom: line.yBottom,
+                x: line.x,
+                right: line.right,
+                bboxes: [line.bbox],
+                spans: [...line.spans],
+                sourceIndex: line.sourceIndex,
+                fontSize: line.maxFontSize,
+                lastLineX: line.x,
+                lastLineFontSize: line.fontSize,
+            };
+        }
+    }
+    if (current) {
+        blocks.push({
+            ...current,
+            bbox: unionBBoxes(current.bboxes, viewport?.width, viewport?.height),
+            ...classifyBlock(current.text),
+        });
+    }
+    return blocks;
+}
+
 function attachMarginNumbers(blocks, regionX, regionWidth) {
     const pageLabels = blocks.filter(block => /^\d{2,4}$/.test(block.text.trim()) && block.bbox?.x >= regionX + regionWidth * 0.72);
     const sectionLabels = blocks.filter(block => /^\d$/.test(block.text.trim()) && block.bbox?.x <= regionX + regionWidth * 0.15);
@@ -110,87 +606,6 @@ function attachMarginNumbers(blocks, regionX, regionWidth) {
         result.splice(targetIndex + (activePageLabels.includes(label) ? 1 : 0), 0, label);
     }
     return result;
-}
-
-function orderBlocks(blocks, viewport, regionX = 0, allowSectionBands = true, allowSpreadPartition = true) {
-    const width = viewport?.width || 0;
-    const height = viewport?.height || 0;
-    if (allowSpreadPartition && width > height * 1.25 && blocks.length >= 6) {
-        const split = regionX + width / 2;
-        const left = blocks.filter(block => !block.bbox || block.bbox.x + block.bbox.width / 2 < split);
-        const right = blocks.filter(block => block.bbox && block.bbox.x + block.bbox.width / 2 >= split);
-        if (left.length >= 3 && right.length >= 3) {
-            const leftResult = orderBlocks(left, { width: width / 2, height }, regionX, allowSectionBands, false);
-            const rightResult = orderBlocks(right, { width: width / 2, height }, split, allowSectionBands, false);
-            return { blocks: [...leftResult.blocks, ...rightResult.blocks], warnings: [...new Map([...leftResult.warnings, ...rightResult.warnings].map(warning => [JSON.stringify(warning), warning])).values()] };
-        }
-    }
-    const sectionDividers = allowSectionBands ? blocks.filter(block => block._sectionDivider && block.bbox).sort((a, b) => a.bbox.y - b.bbox.y || a.sourceIndex - b.sourceIndex) : [];
-    if (sectionDividers.length) {
-        const output = [];
-        const warnings = [];
-        let startY = -Infinity;
-        for (const divider of sectionDividers) {
-            const band = blocks.filter(block => !sectionDividers.includes(block) && block.bbox && block.bbox.y >= startY && block.bbox.y < divider.bbox.y);
-            const bandHeight = band.length ? Math.max(1, Math.max(...band.map(block => block.bbox.y + block.bbox.height)) - Math.min(...band.map(block => block.bbox.y))) : height;
-            const ordered = orderBlocks(band, { ...viewport, height: bandHeight }, regionX, false, false);
-            output.push(...ordered.blocks, divider);
-            warnings.push(...ordered.warnings);
-            startY = divider.bbox.y;
-        }
-        const remainder = blocks.filter(block => !sectionDividers.includes(block) && (!block.bbox || block.bbox.y >= startY));
-        const boundedRemainder = remainder.filter(block => block.bbox);
-        const remainderHeight = boundedRemainder.length ? Math.max(1, Math.max(...boundedRemainder.map(block => block.bbox.y + block.bbox.height)) - Math.min(...boundedRemainder.map(block => block.bbox.y))) : height;
-        const ordered = orderBlocks(remainder, { ...viewport, height: remainderHeight }, regionX, false, false);
-        output.push(...ordered.blocks);
-        warnings.push(...ordered.warnings);
-        return { blocks: output, warnings: [...new Map(warnings.map(warning => [JSON.stringify(warning), warning])).values()] };
-    }
-    const spanning = blocks.filter(block => block.role === 'heading' || (width > 0 && block.bbox?.width / width >= SPANNING_BLOCK_WIDTH_RATIO));
-    const candidates = blocks.filter(block => !spanning.includes(block) && block.bbox);
-    const starts = [...new Set(candidates.map(block => block.bbox.x))].sort((a, b) => a - b);
-    let split = null;
-    let largestGap = 0;
-    for (let index = 1; index < starts.length; index += 1) {
-        const gap = starts[index] - starts[index - 1];
-        if (gap > largestGap) {
-            largestGap = gap;
-            split = (starts[index] + starts[index - 1]) / 2;
-        }
-    }
-    const left = split === null ? [] : candidates.filter(block => block.bbox.x + block.bbox.width / 2 < split);
-    const right = split === null ? [] : candidates.filter(block => block.bbox.x + block.bbox.width / 2 >= split);
-    const coverage = values => values.length ? (Math.max(...values.map(block => block.bbox.y + block.bbox.height)) - Math.min(...values.map(block => block.bbox.y))) / Math.max(1, height) : 0;
-    const hasColumns = largestGap >= MIN_COLUMN_GUTTER_PT
-        && left.length >= MIN_COLUMN_GUTTER_LINE_COUNT
-        && right.length >= MIN_COLUMN_GUTTER_LINE_COUNT
-        && Math.max(coverage(left), coverage(right)) >= MIN_COLUMN_GUTTER_PAGE_HEIGHT_RATIO;
-    if (!hasColumns) {
-        const ordered = [...blocks].sort((a, b) => a.bbox?.y - b.bbox?.y || a.bbox?.x - b.bbox?.x || a.sourceIndex - b.sourceIndex);
-        const ambiguous = split !== null && largestGap >= MIN_COLUMN_GUTTER_PT && left.length && right.length;
-        return { blocks: attachMarginNumbers(ordered, regionX, width), warnings: ambiguous ? [{ code: 'layout_ambiguous' }] : [] };
-    }
-    const columnSort = values => [...values].sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x || a.sourceIndex - b.sourceIndex);
-    const firstColumnY = Math.min(...candidates.map(block => block.bbox.y));
-    const lastColumnY = Math.max(...candidates.map(block => block.bbox.y + block.bbox.height));
-    const before = columnSort(spanning.filter(block => block.bbox.y + block.bbox.height <= firstColumnY));
-    const after = columnSort(spanning.filter(block => block.bbox.y >= lastColumnY));
-    const middle = columnSort(spanning.filter(block => !before.includes(block) && !after.includes(block)));
-    const orderedLeft = columnSort(left);
-    const orderedRight = columnSort(right);
-    for (const [column, other] of [[orderedLeft, orderedRight], [orderedRight, orderedLeft]]) {
-        const end = other.at(-1).bbox;
-        const bottom = end.y + end.height;
-        const index = column.findIndex(block => block.bbox.y >= bottom + 36);
-        if (index < MIN_COLUMN_GUTTER_LINE_COUNT) continue;
-        const previous = column[index - 1].bbox;
-        const previousBottom = previous.y + previous.height;
-        const gap = column[index].bbox.y - previousBottom;
-        if (gap >= 36 && (Math.abs(previousBottom - bottom) <= 18 || gap >= 72)) {
-            after.push(...column.splice(index));
-        }
-    }
-    return { blocks: attachMarginNumbers([...before, ...orderedLeft, ...orderedRight, ...middle, ...columnSort(after)], regionX, width), warnings: middle.length ? [{ code: 'layout_ambiguous' }] : [] };
 }
 
 function verticalTextBlocks(items, viewport) {
@@ -234,59 +649,55 @@ export function buildTextBlocks(items, viewport = null, joinLine) {
     return horizontal;
 }
 
-function buildHorizontalTextBlocks(items, viewport, joinLine = line => line.map(item => item.str).join(' ')) {
-    const lines = buildTextLines(items);
-    if (lines.length === 0) {
-        return { blocks: [], warnings: [] };
+function buildHorizontalTextBlocks(items, viewport, joinLine = geometryJoinLine) {
+    if (!items.length) return { blocks: [], warnings: [] };
+    const { segments, medH } = buildLineSegments(items, viewport, joinLine);
+    if (!segments.length) return { blocks: [], warnings: [] };
+
+    const width = viewport?.width || 600;
+    const height = viewport?.height || 800;
+
+    let regions;
+    if (width > height * 1.25 && segments.length >= 6) {
+        const split = width / 2;
+        const left = segments.filter(segment => segment.x + segment.width / 2 < split);
+        const right = segments.filter(segment => segment.x + segment.width / 2 >= split);
+        const crosses = segments.some(segment => segment.x < split - medH && segment.right > split + medH);
+        if (left.length >= 3 && right.length >= 3 && !crosses) {
+            regions = [
+                ...recursiveSegmentRegions(left, medH, width / 2, 0),
+                ...recursiveSegmentRegions(right, medH, width / 2, 0),
+            ];
+        }
     }
-    // Preserve the first original position when a span appears more than once.
-    const sourceIndices = new Map();
-    for (let index = items.length - 1; index >= 0; index -= 1) sourceIndices.set(items[index], index);
-    const blocks = [];
-    let current = null;
-    for (const lineItems of lines) {
-        const text = joinLine(lineItems).replace(/\s+/g, ' ').trim();
-        if (!text) {
-            continue;
-        }
-        const bbox = unionBBoxes(lineItems.map(item => item.bbox), viewport?.width, viewport?.height);
-        const yTop = bbox?.y ?? Math.min(...lineItems.map(item => item.yTop));
-        const yBottom = bbox ? bbox.y + bbox.height : Math.max(...lineItems.map(item => item.yTop + (item.h || 12)));
-        const x = bbox?.x ?? Math.min(...lineItems.map(item => item.x));
-        const sourceIndex = Math.min(...lineItems.map(item => sourceIndices.get(item)));
-        if (!current) {
-            current = { text, yTop, yBottom, x, bboxes: [bbox], spans: [...lineItems], sourceIndex, fontSize: Math.max(...lineItems.map(item => item.h || 0)) };
-            continue;
-        }
-        const gap = yTop - current.yBottom;
-        const aligned = Math.abs(x - current.x) <= 20;
-        if (gap <= 10 && aligned) {
-            current.text = `${current.text}\n${text}`;
-            current.yBottom = yBottom;
-            current.x = Math.min(current.x, x);
-            current.bboxes.push(bbox);
-            current.spans.push(...lineItems);
-            current.sourceIndex = Math.min(current.sourceIndex, sourceIndex);
-            current.fontSize = Math.max(current.fontSize, ...lineItems.map(item => item.h || 0));
+    if (!regions) {
+        const fontSizes = segments.map(segment => segment.maxFontSize).sort((a, b) => a - b);
+        const medianSegFont = fontSizes[Math.floor(fontSizes.length / 2)] || medH;
+        const dividers = segments
+            .filter(segment => segment.text.length <= 80 && segment.width >= 80 && segment.maxFontSize >= medianSegFont * 1.5 && segment.height <= medianSegFont * 3)
+            .sort((a, b) => a.yTop - b.yTop || a.sourceIndex - b.sourceIndex);
+        if (dividers.length >= 1) {
+            const dividerSet = new Set(dividers);
+            regions = [];
+            let startY = -Infinity;
+            for (const div of dividers) {
+                const band = segments.filter(segment => !dividerSet.has(segment) && segment.yTop >= startY && segment.yTop < div.yTop);
+                if (band.length) regions.push(...recursiveSegmentRegions(band, medH, width, 0));
+                regions.push([div]);
+                startY = div.yTop;
+            }
+            const rem = segments.filter(segment => !dividerSet.has(segment) && segment.yTop >= startY);
+            if (rem.length) regions.push(...recursiveSegmentRegions(rem, medH, width, 0));
         } else {
-            blocks.push({
-                ...current,
-                bbox: unionBBoxes(current.bboxes, viewport?.width, viewport?.height),
-                ...classifyBlock(current.text),
-            });
-            current = { text, yTop, yBottom, x, bboxes: [bbox], spans: [...lineItems], sourceIndex, fontSize: Math.max(...lineItems.map(item => item.h || 0)) };
+            regions = recursiveSegmentRegions(segments, medH, width, 0);
         }
     }
-    if (current) {
-        blocks.push({
-            ...current,
-            bbox: unionBBoxes(current.bboxes, viewport?.width, viewport?.height),
-            ...classifyBlock(current.text),
-        });
-    }
-    const fontSizes = blocks.map(block => block.fontSize).filter(Number.isFinite).sort((a, b) => a - b);
+
+    const rawBlocks = regions.flatMap(region => mergeLeafRegionIntoBlocks(region, viewport, medH, joinLine));
+
+    const fontSizes = rawBlocks.map(block => block.fontSize).filter(Number.isFinite).sort((a, b) => a - b);
     const medianFontSize = fontSizes.length ? fontSizes[Math.floor(fontSizes.length / 2)] : 12;
-    const classifiedBlocks = blocks.map(block => {
+    const classifiedBlocks = rawBlocks.map(block => {
         const pageLabel = /^\d{2,4}$/.test(block.text.trim());
         const sectionDivider = block.text.trim().length <= 80 && block.bbox?.width >= 80
             && block.fontSize >= medianFontSize * 1.5 && block.bbox.height <= medianFontSize * 3;
@@ -294,16 +705,17 @@ function buildHorizontalTextBlocks(items, viewport, joinLine = line => line.map(
             ...block,
             role: sectionDivider ? 'heading' : pageLabel ? 'text' : block.role,
             roleConfidence: sectionDivider ? 0.9 : pageLabel ? 0.95 : block.roleConfidence,
-            _sectionDivider: sectionDivider,
         };
     });
+
     const headingSizes = [...new Set(classifiedBlocks.filter(block => block.role === 'heading').map(block => block.fontSize))].sort((a, b) => b - a);
     const listStarts = [...new Set(classifiedBlocks.filter(block => block.role === 'list').map(block => Math.round(block.x)))].sort((a, b) => a - b);
-    const semanticBlocks = classifiedBlocks.map(({ bboxes, fontSize, ...block }) => ({
+    const semanticBlocks = classifiedBlocks.map(({ bboxes, fontSize, right, lastLineX, lastLineFontSize, ...block }) => ({
         ...block,
         ...(block.role === 'heading' ? { headingLevel: Math.min(6, headingSizes.indexOf(fontSize) + 1) } : {}),
         ...(block.role === 'list' ? { listLevel: Math.min(32, Math.max(0, listStarts.indexOf(Math.round(block.x)))), listItemId: `raw-list-item:${block.sourceIndex}` } : {}),
     }));
+
     let activeList = null;
     for (let index = 0; index < semanticBlocks.length; index += 1) {
         const block = semanticBlocks[index];
@@ -328,8 +740,8 @@ function buildHorizontalTextBlocks(items, viewport, joinLine = line => line.map(
             activeList = null;
         }
     }
-    const ordered = orderBlocks(semanticBlocks, viewport);
-    return { ...ordered, blocks: ordered.blocks.map(({ _sectionDivider, ...block }) => block) };
+
+    return { blocks: attachMarginNumbers(semanticBlocks, 0, width), warnings: [] };
 }
 
 export function normalizeLooseText(text) {
