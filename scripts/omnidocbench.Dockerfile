@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates curl ghostscript libfontconfig1-dev libgs-dev \
-    libjpeg-dev libpng-dev perl pkg-config python3-pip xz-utils \
+    libjpeg-dev libltdl-dev libpng-dev perl pkg-config python3-pip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
