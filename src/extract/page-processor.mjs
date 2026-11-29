@@ -3,7 +3,7 @@ import { hfSignature } from './headers-footers.mjs';
 import { classifyRenderFailure, cropPlacementFromCanvas, encodePageImage, isKnownRenderEnvironmentError, renderPageImages, renderPageCanvas, getImagePlacements } from './images.mjs';
 import { scaleCanvas } from '../pdf/canvas.mjs';
 import { anchorLinkAnnotations, buildPageTextWithLinks, getPageAnnotations } from './links.mjs';
-import { detectTesseract, OCR_TIMEOUT_MS, runTesseractOcr } from './ocr.mjs';
+import { detectTesseract, OCR_TIMEOUT_MS, retrySparseCjk, runTesseractOcr } from './ocr.mjs';
 import { runDeskewedOcr } from './ocr-deskew.mjs';
 import { extractScannedTables, retryBorderlessSigns, retryRuledGrid } from './ocr-tables.mjs';
 import { recognizeScannedSpread } from './ocr-spread.mjs';
@@ -138,6 +138,11 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                     : null;
                 const isHighestResolution = dimension => maxOcrRetryDim < dimension * MIN_OCR_RESOLUTION_RETRY_SCALE;
                 let ocrResult = spread ?? await recognize(initialRaster, isHighestResolution(Math.max(initialRaster.width, initialRaster.height)));
+                if (!spread && pageProfile.visualType === 'raster') {
+                    ocrResult = await retrySparseCjk(initialRaster, viewport, ocrResult, {
+                        pageNum, languages: ocrLanguages, deadline, maxDimension: maxOcrRetryDim, renderPage: renderFullPageCanvas,
+                    }).catch(() => ocrResult);
+                }
                 if (!ocrResult.ok && ocrResult.confidence && pageProfile.visualType === 'raster') {
                     let lastDimension = Math.max(initialRaster.width, initialRaster.height);
                     for (const dimension of [maxOcrDim, maxOcrRetryDim]) {

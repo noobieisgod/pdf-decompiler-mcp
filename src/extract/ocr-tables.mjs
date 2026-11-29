@@ -1,6 +1,6 @@
 import { unionBBoxes } from '../model/geometry.mjs';
 import { OCR_LOW_CONFIDENCE_THRESHOLD, OCR_MIN_MEAN_CONFIDENCE } from '../config/constants.mjs';
-import { ocrTextLooksGood, runTesseractOcr } from './ocr.mjs';
+import { joinOcrWords, ocrTextLooksGood, runTesseractOcr } from './ocr.mjs';
 import { createCanvas, fillCanvasWhite } from '../pdf/canvas.mjs';
 
 const MAX_RULES = 64;
@@ -382,7 +382,7 @@ export function extractScannedTables(canvas, geometry, ocr, refined = null) {
         if (spans.length === block.spans.length) return [block];
         if (!spans.length) return [];
         const lines = Map.groupBy(spans, word => `${word.block}:${word.paragraph}:${word.line}`);
-        const text = [...lines.values()].map(line => line.sort((a, b) => a.bbox.x - b.bbox.x).map(word => word.text).join(' ')).join('\n');
+        const text = [...lines.values()].map(line => joinOcrWords(line.sort((a, b) => a.bbox.x - b.bbox.x))).join('\n');
         return [{ ...block, spans, text, bbox: unionBBoxes(spans.map(word => word.bbox), geometry.pageWidth, geometry.pageHeight) }];
     });
     return { ...ocr, ok: true, reason: null, blocks, tables: tables.sort((a, b) => a.bbox.y - b.bbox.y || a.bbox.x - b.bbox.x) };

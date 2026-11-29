@@ -223,18 +223,18 @@ function verticalTextBlocks(items, viewport) {
     }).filter(block => block.text);
 }
 
-export function buildTextBlocks(items, viewport = null) {
-    if (!items.some(item => item.vertical)) return buildHorizontalTextBlocks(items, viewport);
+export function buildTextBlocks(items, viewport = null, joinLine) {
+    if (!items.some(item => item.vertical)) return buildHorizontalTextBlocks(items, viewport, joinLine);
     const vertical = verticalTextBlocks(items, viewport);
-    if (!vertical.length) return buildHorizontalTextBlocks(items, viewport);
-    const horizontal = buildHorizontalTextBlocks(items.filter(item => !item.vertical), viewport);
+    if (!vertical.length) return buildHorizontalTextBlocks(items, viewport, joinLine);
+    const horizontal = buildHorizontalTextBlocks(items.filter(item => !item.vertical), viewport, joinLine);
     const firstVerticalY = vertical.reduce((top, block) => Math.min(top, block.yTop), Infinity);
     const insertion = horizontal.blocks.findIndex(block => block.yBottom > firstVerticalY);
     horizontal.blocks.splice(insertion === -1 ? horizontal.blocks.length : insertion, 0, ...vertical);
     return horizontal;
 }
 
-function buildHorizontalTextBlocks(items, viewport) {
+function buildHorizontalTextBlocks(items, viewport, joinLine = line => line.map(item => item.str).join(' ')) {
     const lines = buildTextLines(items);
     if (lines.length === 0) {
         return { blocks: [], warnings: [] };
@@ -245,7 +245,7 @@ function buildHorizontalTextBlocks(items, viewport) {
     const blocks = [];
     let current = null;
     for (const lineItems of lines) {
-        const text = lineItems.map(item => item.str).join(' ').replace(/\s+/g, ' ').trim();
+        const text = joinLine(lineItems).replace(/\s+/g, ' ').trim();
         if (!text) {
             continue;
         }

@@ -6,7 +6,7 @@ import { GlobalFonts } from '@napi-rs/canvas';
 import { openMupdfDocument, renderMupdfPageToCanvas } from '../src/backend/mupdf-runtime.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { loadConfig } from '../src/config/runtime.mjs';
-import { missingTesseractLanguages, ocrTextLooksGood, runTesseractOcr } from '../src/extract/ocr.mjs';
+import { joinOcrWords, missingTesseractLanguages, ocrTextLooksGood, retrySparseCjk, runTesseractOcr } from '../src/extract/ocr.mjs';
 import { extractScannedTables, retryRuledGrid } from '../src/extract/ocr-tables.mjs';
 import { extractionFingerprint } from '../src/model/canonical.mjs';
 import { createCanvas, fillCanvasWhite } from '../src/pdf/canvas.mjs';
@@ -36,6 +36,29 @@ test('OCR text validation accepts Unicode letters and unspaced Japanese', () => 
     assert.equal(ocrTextLooksGood('Größe und Übersicht der Öffnungszeiten am Samstag').ok, true);
     assert.equal(ocrTextLooksGood('この資料は半導体製造の工程と輸出管理について説明します').ok, true);
     assert.equal(ocrTextLooksGood('@@@@@@ ### $$$$ === ... //////').ok, false);
+});
+
+test('OCR joins adjacent CJK fragments while preserving wide gaps and Latin words', () => {
+    const word = (text, x, width) => ({ text, bbox: { x, y: 0, width, height: 20 } });
+    const line = [word('設備', 10, 31), word('点検', 45, 31), word('報告', 80, 28), word('。', 109, 9),
+        word('差替', 165, 30), word('rev', 199, 22), word('B', 225, 12)];
+    assert.equal(joinOcrWords(line), '設備点検報告。 差替 rev B');
+});
+
+test('sparse CJK OCR skips a retry when every ink band is covered', async () => {
+    const canvas = createCanvas(200, 120);
+    const context = fillCanvasWhite(canvas);
+    context.fillStyle = 'black';
+    const words = [20, 70].flatMap(y => [15, 27, 39].map(x => {
+        context.fillRect(x, y, 10, 10);
+        return { text: '測', bbox: { x, y, width: 10, height: 10 } };
+    }));
+    const initial = { ok: true, words, text: '測測測\n測測測' };
+    const returned = await retrySparseCjk(canvas, { width: 200, height: 120 }, initial, {
+        pageNum: 1, languages: 'chi_tra', deadline: Date.now() + 10_000, maxDimension: 400,
+        renderPage() { assert.fail('All recognized bands are covered'); },
+    });
+    assert.equal(returned, initial);
 });
 
 test('single-line OCR returns a signed decimal for cell confirmation', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async () => {

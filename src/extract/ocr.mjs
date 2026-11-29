@@ -29,6 +29,8 @@ const OCR_MIN_NUMERIC_CONFIDENCE = 90;
 let tesseractAvailableCache;
 let installedLanguages;
 const UNSPACED_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const CJK_RUN_START = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、。？！「」『』（）〈〉《》]/u;
+const CJK_RUN_END = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、。？！「」『』（）〈〉《》]$/u;
 const NUMERIC_TOKEN = /^[-+−]?\p{Nd}+(?:[.,]\p{Nd}+)*[%‰]?$/u;
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 
@@ -142,6 +144,72 @@ export function ocrConfidenceStats(words) {
     };
 }
 
+export function joinOcrWords(words) {
+    let text = '';
+    let previous;
+    for (const word of words) {
+        if (previous) {
+            if (!CJK_RUN_END.test(previous.text) || !CJK_RUN_START.test(word.text) || !word.bbox || !previous.bbox
+                || word.bbox.x - previous.bbox.x - previous.bbox.width > Math.max(word.bbox.height, previous.bbox.height) * 1.15) text += ' ';
+        }
+        text += word.text;
+        previous = word;
+    }
+    return text;
+}
+
+function findHorizontalInkBands(canvas, viewport, words) {
+    const sx = canvas.width / viewport.width;
+    const sy = canvas.height / viewport.height;
+    const heights = words.map(({ bbox }) => bbox.height).sort((a, b) => a - b);
+    const glyphHeight = heights[Math.floor(heights.length / 2)];
+    const left = Math.max(0, Math.floor((Math.min(...words.map(({ bbox }) => bbox.x)) - glyphHeight * 2) * sx));
+    const right = Math.min(canvas.width, Math.ceil((Math.max(...words.map(({ bbox }) => bbox.x + bbox.width)) + glyphHeight * 2) * sx));
+    const width = right - left;
+    if (width <= 0 || glyphHeight <= 0) return [];
+    const pixels = canvas.getContext('2d').getImageData(left, 0, width, canvas.height).data;
+    const step = Math.ceil(Math.max(canvas.width, canvas.height) / 425);
+    const bands = [];
+    for (let y = 0; y < canvas.height; y += step) {
+        let ink = 0;
+        for (let x = 0; x < width && ink < 6; x += step) {
+            const offset = (y * width + x) * 4;
+            if (pixels[offset] + pixels[offset + 1] + pixels[offset + 2] < 420) ink += 1;
+        }
+        if (ink < 6) continue;
+        const last = bands.at(-1);
+        if (last && y - last.bottom <= step * 2) last.bottom = y;
+        else bands.push({ top: y, bottom: y });
+    }
+    return bands.filter(({ top, bottom }) => bottom - top >= glyphHeight * sy * 0.4 && bottom - top <= glyphHeight * sy * 2)
+        .map(({ top, bottom }) => (top + bottom) / (2 * sy));
+}
+
+export async function retrySparseCjk(canvas, viewport, initial, { pageNum, languages, deadline, maxDimension, renderPage }) {
+    if (!initial.ok || initial.correctedRotation || initial.tables?.length || !initial.words?.length || initial.words.length > 60
+        || !languages.split('+').some(language => /^(?:chi_sim|chi_tra|jpn)$/.test(language))
+        || initial.words.filter(word => UNSPACED_CJK.test(word.text)).length < 6 || Date.now() >= deadline) return initial;
+    const current = Math.max(canvas.width, canvas.height);
+    const dimension = Math.min(maxDimension, Math.round(current * 1.5));
+    if (dimension < current * 1.25) return initial;
+    const bands = findHorizontalInkBands(canvas, viewport, initial.words);
+    if (bands.length < 2 || bands.length > 12) return initial;
+    const covered = (y, words) => words.some(({ bbox }) => y >= bbox.y - bbox.height * 0.15 && y <= bbox.y + bbox.height * 1.15);
+    const available = bands.map(y => covered(y, initial.words));
+    if (available.every(Boolean)) return initial;
+    const scale = dimension / Math.max(viewport.width, viewport.height);
+    const raster = await renderPage(scale);
+    const retry = await runTesseractOcr(await raster.encode('png'), pageNum, {
+        pageWidth: viewport.width, pageHeight: viewport.height, pixelWidth: raster.width, pixelHeight: raster.height,
+        dpi: Math.round(72 * scale), singleBlock: true,
+    }, languages, deadline);
+    if (!retry.ok || retry.confidence.mean < initial.confidence.mean - 5) return initial;
+    if (retry.text.replace(/\s/gu, '').length <= initial.text.replace(/\s/gu, '').length) return initial;
+    const recovered = bands.map(y => covered(y, retry.words));
+    return recovered.some((hit, index) => hit && !available[index]) && available.every((hit, index) => !hit || recovered[index])
+        ? retry : initial;
+}
+
 function parseTsv(value, geometry, mode) {
     const rows = value.replace(/\r\n/g, '\n').split('\n').slice(1).map(line => line.split('\t')).filter(columns => columns.length >= 12 && columns[0] === '5' && columns[11]?.trim());
     const xScale = geometry?.pageWidth && geometry?.pixelWidth ? geometry.pageWidth / geometry.pixelWidth : 1;
@@ -184,7 +252,7 @@ function parseTsv(value, geometry, mode) {
                 && word.bbox.x - line[index - 1].bbox.x - line[index - 1].bbox.width >= gutter)) {
                 linesCrossingGutter += 1;
             }
-            return line.map(word => word.text).join(' ');
+            return joinOcrWords(line);
         }).join('\n');
         return {
             text,
@@ -201,7 +269,8 @@ function parseTsv(value, geometry, mode) {
             const { bbox, text } = word;
             return { word, str: text, bbox, x: bbox.x, yTop: bbox.y, w: bbox.width, h: bbox.height };
         });
-        const layout = buildTextBlocks(items, { width: geometry.pageWidth, height: geometry.pageHeight });
+        const layout = buildTextBlocks(items, { width: geometry.pageWidth, height: geometry.pageHeight },
+            line => joinOcrWords(line.map(span => span.word)));
         if (!layout.warnings.length && layout.blocks.reduce((count, block) => count + block.spans.length, 0) === words.length) {
             const ordered = layout.blocks.map(({ text, bbox, sourceIndex, spans }) => ({
                 text, bbox, sourceIndex, role: 'ocr', spans: spans.map(span => span.word), textSource: 'ocr', ocrSource,
@@ -278,11 +347,11 @@ export async function runTesseractOcr(pngBytes, pageNum, geometry = null, langua
         fs.writeFileSync(inputPath, pngBytes);
         const singleLine = geometry?.singleLine === true;
         const fullPage = geometry?.ocrSource?.scope !== 'image';
-        const mode = singleLine ? '7' : fullPage ? '3' : '6';
+        const mode = singleLine ? '7' : fullPage && !geometry?.singleBlock ? '3' : '6';
         const timeLeft = deadline - Date.now();
         if (timeLeft <= 0) return { ok: false, text: '', reason: 'OCR process timed out' };
         const result = await readOcr(inputPath, geometry, languages, mode, timeLeft);
-        if (singleLine || result.ok) return result;
+        if (singleLine || geometry?.singleBlock || result.ok) return result;
         const recovered = recover?.(result);
         if (recovered?.ok) return recovered;
         const rotated = await retryRotatedOcr(inputPath, pngBytes, geometry, languages, mode, deadline).catch(() => null);
