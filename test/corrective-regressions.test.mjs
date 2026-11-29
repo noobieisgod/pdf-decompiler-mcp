@@ -132,6 +132,25 @@ test('open completion, cursor-only pages, and exact wire budgets follow the publ
     const changedGranularity = await client.callTool({ name: 'pdf_search', arguments: { ...reference, query: 'Visible', budget: { pages: 1 }, cursor: pageSearch.structuredContent.nextCursor } });
     assert.equal(changedGranularity.structuredContent.data.error.code, 'changed_cursor_arguments');
 
+    const compactSearchArgs = { ...reference, query: 'Visible', granularity: 'page', citationDetail: 'compact', budget: { pages: 1 } };
+    const compactSearch = await client.callTool({ name: 'pdf_search', arguments: compactSearchArgs });
+    assert.equal(compactSearch.isError, undefined);
+    assert.equal(compactSearch.structuredContent.data.citationDetail, 'compact');
+    assert.deepEqual(compactSearch.structuredContent.citations, []);
+    const { citation, citations, ...hit } = compactSearch.structuredContent.data.results[0];
+    const { citation: fullCitation, citations: fullCitations, ...fullHit } = pageSearch.structuredContent.data.results[0];
+    assert.deepEqual(hit, fullHit);
+    assert.deepEqual({ ...reference, ...citation }, fullCitation);
+    assert.deepEqual([citation, ...(citations || [])].map(ref => ({ ...reference, ...ref })), fullCitations);
+    assert.ok(Buffer.byteLength(JSON.stringify(compactSearch)) < Buffer.byteLength(JSON.stringify(pageSearch)));
+    const compactSearchCursor = compactSearch.structuredContent.nextCursor;
+    assert.ok(compactSearchCursor);
+    const compactSearchNext = await client.callTool({ name: 'pdf_search', arguments: { ...compactSearchArgs, cursor: compactSearchCursor } });
+    assert.equal(compactSearchNext.isError, undefined);
+    assert.notEqual(compactSearchNext.structuredContent.data.results[0].page, hit.page);
+    const changedSearchDetail = await client.callTool({ name: 'pdf_search', arguments: { ...compactSearchArgs, citationDetail: 'full', cursor: compactSearchCursor } });
+    assert.equal(changedSearchDetail.structuredContent.data.error.code, 'changed_cursor_arguments');
+
     const sourceId = opened.structuredContent.data.sourceId;
     const selected = await client.callTool({ name: 'pdf_open', arguments: { ...reference, sourceId, pages: [{ start: 3, end: 3 }] } });
     assert.equal(selected.isError, undefined);

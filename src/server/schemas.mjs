@@ -239,6 +239,7 @@ export const DocumentInfoSchema = z.object(DocumentReference);
 export const SearchSchema = z.object({
     ...DocumentReference, query: z.string().min(1), strategy: z.enum(['full_text', 'semantic', 'hybrid', 'phrase']).optional(),
     granularity: z.enum(['element', 'page']).optional().describe('Page results require full_text or phrase and return one cited match per page.'),
+    citationDetail: z.enum(['compact', 'full']).optional().describe('Compact references inherit documentId and extractionFingerprint from the response envelope.'),
     pages: z.array(z.number().int().min(1)).optional(),
     elementTypes: z.array(z.enum(['block', 'table', 'figure', 'annotation', 'link'])).optional(), cursor: z.string().min(1).optional(), budget: BudgetSchema,
 });
@@ -331,11 +332,14 @@ const DocumentInfoDataSchema = z.object({
     exports: z.object({ markdown: z.object({ status: z.enum(['ready', 'generatable', 'partial_generation', 'unavailable_limit']), resourceUri: ResourceUriSchema.nullable() }) }),
 });
 const TextCoverageSchema = z.object({ unprocessedPages: z.number().int().nonnegative(), uncertainPages: z.number().int().nonnegative() });
-const SearchDataSchema = z.object({
+const FullSearchDataSchema = z.object({
     query: z.string(), strategy: z.enum(['full_text', 'semantic', 'hybrid', 'phrase']), results: z.array(SearchResultSchema),
     granularity: z.literal('page').optional(),
     textCoverage: TextCoverageSchema,
 });
+const CompactSearchResultSchema = SearchResultSchema.extend({ citation: CitationRefSchema, citations: z.array(CitationRefSchema).optional() });
+const CompactSearchDataSchema = FullSearchDataSchema.extend({ citationDetail: z.literal('compact'), results: z.array(CompactSearchResultSchema) });
+const SearchDataSchema = z.union([CompactSearchDataSchema, FullSearchDataSchema]);
 const SearchDocumentsDataSchema = z.object({
     query: z.string(), strategy: z.enum(['full_text', 'phrase']), results: z.array(SearchResultSchema),
     documents: z.array(z.object({ ...DocumentReference, ...TextCoverageSchema.shape })),

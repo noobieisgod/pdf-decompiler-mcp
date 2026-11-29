@@ -12,6 +12,8 @@ assert(outputDirectory, 'Usage: node scripts/benchmark-mcp-retrieval.mjs <cases.
 const engines = ['decompiler', 'jztan', 'pypdf-bm25'];
 const only = process.env.PDF_RETRIEVAL_ENGINE;
 assert(!only || engines.includes(only), 'Unknown PDF_RETRIEVAL_ENGINE');
+const citationDetail = process.env.PDF_RETRIEVAL_CITATION_DETAIL || 'full';
+assert(['full', 'compact'].includes(citationDetail), 'Unknown PDF_RETRIEVAL_CITATION_DETAIL');
 const root = await realpath(pdfDirectory);
 const resultsDirectory = await mkdtemp(`${path.resolve(outputDirectory)}-`);
 const peerConfig = path.join(resultsDirectory, 'peer.toml');
@@ -52,13 +54,17 @@ async function decompilerSearch(client, source, query, pageCount) {
             opened = (await call(client, 'pdf_open', { ...reference, sourceId, cursor })).structuredContent;
         }
         assert.equal(opened.data.processedPages, pageCount);
-        const search = { ...reference, query, strategy: 'full_text', granularity: 'page' };
+        const search = { ...reference, query, strategy: 'full_text', granularity: 'page', citationDetail };
         const result = await call(client, 'pdf_search', { ...search, budget: { pages: k, estimatedTokens: 2_000, responseBytes: 12_000 } });
-        assert.equal(result.structuredContent.data.textCoverage.unprocessedPages, 0);
-        const hits = result.structuredContent.data.results.map(({ page, snippet, citation }) => {
+        const response = result.structuredContent;
+        assert.equal(response.documentId, documentId);
+        assert.equal(response.extractionFingerprint, extractionFingerprint);
+        assert.equal(response.data.textCoverage.unprocessedPages, 0);
+        assert.equal(response.data.citationDetail, citationDetail === 'compact' ? 'compact' : undefined);
+        const hits = response.data.results.map(({ page, snippet, citation }) => {
             assert.equal(citation.pageId, `page:${page}`);
-            assert.equal(citation.documentId, documentId);
-            assert.equal(citation.extractionFingerprint, extractionFingerprint);
+            assert.equal(citation.documentId, citationDetail === 'compact' ? undefined : documentId);
+            assert.equal(citation.extractionFingerprint, citationDetail === 'compact' ? undefined : extractionFingerprint);
             return { page, snippet };
         });
         // Distinguish ranking misses from a first response that could not fit five hits.
@@ -145,7 +151,7 @@ for (const { id, doc, query, question = query, referenceIndex } of cases) {
 }
 
 await writeFile(path.join(resultsDirectory, 'predictions.json'), JSON.stringify(raw, null, 2));
-const report = { caseSha256: sha256(manifestBytes), node: process.version, platform: process.platform, evidenceBytes, scores };
+const report = { caseSha256: sha256(manifestBytes), node: process.version, platform: process.platform, evidenceBytes, citationDetail, scores };
 await writeFile(path.join(resultsDirectory, 'scores.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ resultsDirectory, ...report }, null, 2));
 if (scores.some(score => score.error)) process.exitCode = 1;

@@ -33,6 +33,14 @@
         "page"
       ]
     },
+    "citationDetail": {
+      "description": "Compact references inherit documentId and extractionFingerprint from the response envelope.",
+      "type": "string",
+      "enum": [
+        "compact",
+        "full"
+      ]
+    },
     "pages": {
       "type": "array",
       "items": {

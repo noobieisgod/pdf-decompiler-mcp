@@ -58,6 +58,10 @@ function dedupe(values) {
     return [...new Map(values.map(value => [JSON.stringify(value), value])).values()];
 }
 
+function citationRef({ pageId, elementId, bbox }) {
+    return { pageId, elementId, bbox };
+}
+
 function pageIntervals(pages) {
     const sorted = [...new Set(pages)].sort((a, b) => a - b);
     const ranges = [];
@@ -475,6 +479,7 @@ export class DocumentManager {
         const { elements } = state.indexes;
         const strategy = args.strategy || 'full_text';
         const granularity = args.granularity || 'element';
+        const compactCitations = args.citationDetail === 'compact';
         if (granularity === 'page' && strategy !== 'full_text' && strategy !== 'phrase') {
             throw new PdfDecompilerError('invalid_input', 'Page granularity supports full-text and phrase search.');
         }
@@ -501,7 +506,10 @@ export class DocumentManager {
                 }
             }
         }
-        const cursorArguments = { queryDigest: fingerprint(String(args.query).normalize('NFKC')), bm25Version: BM25_INDEX_VERSION, searchRevision: BM25_SEARCH_REVISION, strategy, ...(granularity === 'page' ? { granularity } : {}), pages: args.pages || null, elementTypes: args.elementTypes || null, budget: args.budget || null, ...(model.partial ? { processedPages: model.processedPages } : {}) };
+        const cursorArguments = { queryDigest: fingerprint(String(args.query).normalize('NFKC')), bm25Version: BM25_INDEX_VERSION, searchRevision: BM25_SEARCH_REVISION, strategy,
+            ...(granularity === 'page' ? { granularity } : {}), ...(compactCitations ? { citationDetail: 'compact' } : {}),
+            pages: args.pages || null, elementTypes: args.elementTypes || null, budget: args.budget || null,
+            ...(model.partial ? { processedPages: model.processedPages } : {}) };
         const start = args.cursor ? this.cursors.decode(args.cursor, {
             documentId: state.model.documentId,
             extractionFingerprint: state.model.extractionFingerprint,
@@ -511,7 +519,13 @@ export class DocumentManager {
         const requestedBudget = resolveBudget(args.budget);
         const terms = strategy === 'phrase' || strategy === 'full_text' ? tokenize(args.query) : null;
         const bounded = applyResultBudget(results, searchSelectionBudget(args, requestedBudget), start, {
-            prepare: terms ? result => citeMatchingTableCell(result, elements, terms, strategy === 'phrase') : undefined,
+            prepare: result => {
+                const hit = terms ? citeMatchingTableCell(result, elements, terms, strategy === 'phrase') : result;
+                if (!compactCitations) return hit;
+                const { citation, citations, ...evidence } = hit;
+                const refs = citations?.filter(value => value !== citation).map(citationRef);
+                return { ...evidence, citation: citationRef(citation), ...(refs?.length ? { citations: refs } : {}) };
+            },
         });
         const nextCursor = bounded.nextOffset === null ? null : this.cursors.encode({ documentId: state.model.documentId, extractionFingerprint: state.model.extractionFingerprint, operation: 'pdf_search', argumentsValue: cursorArguments, position: bounded.nextOffset });
         const { unprocessedPages, uncertainPages } = textCoverage(model, args.pages);
@@ -522,9 +536,10 @@ export class DocumentManager {
             query: args.query,
             strategy,
             ...(granularity === 'page' ? { granularity } : {}),
+            ...(compactCitations ? { citationDetail: 'compact' } : {}),
             results: bounded.items,
             textCoverage: { unprocessedPages, uncertainPages },
-            citations: dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
+            citations: compactCitations ? [] : dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
             warnings,
             omissions: bounded.omissions,
             budget: { configured: requestedBudget, usage: bounded.usage, estimators: { text: 'utf8_bytes_divided_by_4' } },
@@ -658,8 +673,7 @@ export class DocumentManager {
             const value = element.type === 'table' && tableDetail === 'compact' ? compactTable(element) : element;
             const fragment = outputFormat === 'markdown' ? serializeElementMarkdown(value, { tableDetail }) : null;
             const bytes = Buffer.byteLength(fragment ?? JSON.stringify(value));
-            const { pageId, elementId, bbox } = value.citation;
-            const citation = compactCitations ? { pageId, elementId, bbox } : value.citation;
+            const citation = compactCitations ? citationRef(value.citation) : value.citation;
             return {
                 value: { element: value, citation, fragment },
                 bytes: Math.ceil(bytes * 1.15) + Buffer.byteLength(JSON.stringify(citation)) + 256,

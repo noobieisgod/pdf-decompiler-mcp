@@ -172,6 +172,8 @@ BM25 full-text retrieval is local, deterministic, available offline, and indexes
 
 `pdf_get_pages` defaults to structured output. With `outputFormat: "markdown"`, paged Markdown appears once in `structuredContent.data.markdown`. Set `citationDetail: "compact"` to keep exact element references and bounding boxes while sharing the document and extraction identifiers across citations. Tables may use compact previews. `pdf_get_element.tableSelection` uses one-based inclusive row and column ranges for bounded full-table retrieval, with optional repeated canonical header context across continuations.
 
+For `pdf_search`, use short phrases likely to appear in the PDF. Set `citationDetail: "compact"` to fit more hits in a tight response budget. [Search options](docs/TOOLS.md#pdf_search)
+
 For a single table value, pass the table's element ID and a selection such as `{"rowStart":5,"rowEnd":5,"columnStart":2,"columnEnd":3}`. This returns the label and value in those columns with their cell boxes and matching header context.
 
 A complete-document Markdown resource is available for complete generations. It always uses full tables, is generated atomically, and is checksum verified before publication. Configurable hard bounds cover bytes, serialization time, working buffer, elements, table rows, table cells, and derived-cache entry size. Complete exports fail rather than truncate. Their serializer fingerprint contains only settings that affect full-export bytes or security, so a Markdown-only change does not repeat canonical extraction and compact preview tuning does not invalidate an unchanged full export.

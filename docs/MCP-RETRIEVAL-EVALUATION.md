@@ -78,3 +78,22 @@ Both arms used the same extracted Decompiler index per filing. The experimental 
 Held-out recall@5 stayed at 0/6 and mean reciprocal rank moved from 0.0784 to 0.0840. The development set stayed at 1/3 recall@5. The experiment preserved excerpt text and citations on every matched page. It did not justify adopting whole-page BM25. Exact-query mismatch remains a hypothesis for these cases. A separate test should compare query reformulation with unchanged ranking before changing the index.
 
 On the first held-out run, `MGMRESORTS_2022Q4_EARNINGS.pdf` failed preflight with `PDF_INVALID_XREF`, even though strict pypdf opened all 15 pages. Its last incremental section declares `0 0` entries and has a trailer with `/Prev` and `/XRefStm`. The source preflight now recognizes an empty final section with a backward link to an earlier cross-reference header. The isolated parser still resolves the file's cross-reference structure. Both ranking arms in the table used that compatibility fix. In a separate real MCP check, `pdf_open` processed all 15 pages and `pdf_get_pages` returned the exact `594,954` interest expense with a citation on physical page 14. [PDF 32000-1, sections 7.5.4–7.5.8](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
+
+## Search phrases and compact citations
+
+The same six held-out questions were replayed via actual MCP search with unchanged extraction and ranking. Decompiler at `4de0c6bc6febffc700423d3d7c45b7582ae6e68b` found 0/6 labeled pages in the top five with the original questions. Removing common English function words recovered 3/6, with 1/6 in the first 2,000 estimated-token response. Hand-written topical phrases recovered 6/6 at top five, but only 2/6 fit in that first response with full citations. The phrases were frozen before the replay and the author had seen the prior ranking results. The comparisons measure search inputs and page retrieval in a small finance sample.
+
+| Issuer | Topical query | Decompiler first response, full | Decompiler first response, compact | jztan rank within five |
+| --- | --- | ---: | ---: | ---: |
+| Foot Locker | `chief executive officer previously served` | 1 | 1 | 1 |
+| PayPal | `consolidated balance sheets current assets current liabilities` | — | 4 | 4 |
+| AMD | `products and services` | — | 3 | — |
+| MGM Resorts | `adjusted EBIT interest expense` | — | 3 | 4 |
+| PepsiCo | `capital expenditures cash flows` | 2 | 2 | — |
+| 3M | `property plant and equipment net` | — | 4 | 4 |
+
+Identical queries on jztan/pdf-mcp 3.8.0 recovered 0/6 with the original questions and 4/6 with topical phrases. Both servers' top-five numbers also hold under the common 8,000-byte excerpt cap. Decompiler compact mode met its stricter server-side budget for the complete first response, including metadata. jztan's tool has no equivalent request budget in this test. A dash marks a page absent from the reported results.
+
+Compact mode fit all five ranked results and all six labeled pages in Decompiler's original 2,000 estimated-token and 12,000-byte request budgets. For the same five hits, the serialized hit arrays were 36.8% to 46.5% smaller, excluding outer envelope metadata. Every hit retained its order, score, snippet, source element, and exact bounding box after restoring the two identifiers from the response envelope. The result establishes payload savings for these ranked hits. Answer accuracy and wider retrieval quality remain unmeasured.
+
+To reproduce the paired format check, supply the six frozen cases to the retrieval runner with the topical query in each case's `question` field. Run the Decompiler arm with `PDF_RETRIEVAL_ENGINE=decompiler` and repeat with `PDF_RETRIEVAL_CITATION_DETAIL=compact`. The compact mode is opt-in, and the original query and ranking behavior remain available. [Tool reference](TOOLS.md#pdf_search)

@@ -214,7 +214,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_search', {
         title: 'Search decomposed PDF',
-        description: 'Search extracted elements with offline BM25, exact normalized phrases, optional semantic retrieval, or hybrid retrieval. For full_text or phrase, use granularity page for one cited result per page.',
+        description: 'Search extracted elements with offline BM25, exact phrases, optional semantic search, or hybrid search. For keyword search, use short phrases likely to appear in the PDF. With full_text or phrase, use granularity page for one cited result per page.',
         inputSchema: SearchSchema,
         outputSchema: OutputSchemas.pdf_search,
         annotations: READ_ONLY,

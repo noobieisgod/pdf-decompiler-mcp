@@ -28,6 +28,10 @@ Requires an exact document reference and query. Strategies are `full_text`, `sem
 
 Set `granularity: "page"` with `full_text` or `phrase` for one cited excerpt per page. Page ranking uses exact phrase occurrences, then query terms covered, then the strongest matching element. Use `budget.pages` to limit the number of pages per response. The default ranks individual matching elements.
 
+For keyword search, try short phrases likely to appear in the PDF, such as a heading, metric, or named entity. If the first response has a cursor, repeat the request with that cursor to read more ranked hits.
+
+Set `citationDetail: "compact"` to share citation identifiers across hits. `data.citationDetail` reports `compact`, and the envelope's `citations` array is empty. Each hit's `citation` contains `pageId`, `elementId`, and `bbox`. A grouped hit may also have `citations` containing its additional references. To reconstruct any full citation, add the envelope's `documentId` and `extractionFingerprint`. Repeat `citationDetail` with the query and options when continuing search. Full citations remain the default.
+
 ## `pdf_search_documents`
 
 Pass `documents` with two to eight open document references and a `query` of up to 512 characters. Each reference must include its `documentId` and `extractionFingerprint`. At least two distinct generations must have active source handles. Search uses shared BM25 statistics across the selected documents. The optional `strategy` accepts `full_text` or `phrase`.
