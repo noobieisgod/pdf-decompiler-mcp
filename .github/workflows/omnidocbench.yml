@@ -97,11 +97,13 @@ jobs:
             python -m pip freeze
           } > "$BENCH_DIR/report/environment.txt"
           timer=()
+          exportArgs=(omni "$BENCH_DIR/pdfs" "$BENCH_DIR/predictions")
           if [[ "$PROFILE" = true ]]; then
             timer=(/usr/bin/time -v -o "$BENCH_DIR/report/extraction-time.txt")
+          else
+            exportArgs+=(--quality-only)
           fi
-          "${timer[@]}" node scripts/benchmark-public-export.mjs omni "$BENCH_DIR/pdfs" "$BENCH_DIR/predictions" \
-            > "$BENCH_DIR/report/pages.jsonl"
+          "${timer[@]}" node scripts/benchmark-public-export.mjs "${exportArgs[@]}" > "$BENCH_DIR/report/pages.jsonl"
       - name: Verify complete prediction set and prepare official configuration
         run: |
           python - <<'PY'

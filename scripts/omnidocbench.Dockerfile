@@ -7,8 +7,22 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates curl ghostscript libfontconfig1-dev libgs-dev \
-    libjpeg-dev libltdl-dev libpng-dev perl pkg-config python3-pip xz-utils \
+    libjpeg-dev libltdl-dev libpng-dev perl pkg-config python3-venv xz-utils \
     && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/omnidocbench
+RUN set -eux; \
+    curl --fail --silent --show-error --location --retry 3 \
+      https://codeload.github.com/opendatalab/OmniDocBench/tar.gz/baf13e5a009cb3bc7400ab7891b6a05d7fd330b7 -o /tmp/eval.tar.gz; \
+    echo '08e3ed5f45085cc67fab0c8a43bee317313dc56ea99cc3bbf25f62d0ea0692b2  /tmp/eval.tar.gz' | sha256sum -c; \
+    tar xzf /tmp/eval.tar.gz --strip-components=1; rm /tmp/eval.tar.gz; \
+    python3 -m venv /opt/scorer-venv; \
+    /opt/scorer-venv/bin/python3 -m pip install --no-cache-dir 'pip==26.0.1' 'setuptools==82.0.1' 'wheel==0.46.3'; \
+    /opt/scorer-venv/bin/python3 -m pip install --no-cache-dir --no-build-isolation . 'pytest==8.3.5'; \
+    /opt/scorer-venv/bin/python3 -m pip check; \
+    /opt/scorer-venv/bin/python3 -c "from importlib.metadata import version; from src.core.registry import load_default_registrations; assert version('omnidocbench-eval') == '1.6.0'; load_default_registrations()"; \
+    /opt/scorer-venv/bin/python3 -m pip freeze > /opt/scorer-packages.txt
+ENV PATH=/opt/scorer-venv/bin:$PATH
 
 RUN set -eux; \
     cd /tmp; \
@@ -34,12 +48,3 @@ RUN set -eux; \
     tlmgr install --repository "$tex_repo" cjk cjkutils arphic was multirow booktabs geometry xcolor; \
     kpsewhich CJK.sty && kpsewhich c70gkai.fd; \
     rm -rf /tmp/install-tl-* /tmp/texlive.tar.gz /tmp/texlive.profile
-
-WORKDIR /opt/omnidocbench
-RUN set -eux; \
-    curl --fail --silent --show-error --location --retry 3 \
-      https://codeload.github.com/opendatalab/OmniDocBench/tar.gz/baf13e5a009cb3bc7400ab7891b6a05d7fd330b7 -o /tmp/eval.tar.gz; \
-    echo '08e3ed5f45085cc67fab0c8a43bee317313dc56ea99cc3bbf25f62d0ea0692b2  /tmp/eval.tar.gz' | sha256sum -c; \
-    tar xzf /tmp/eval.tar.gz --strip-components=1; rm /tmp/eval.tar.gz; \
-    python3 -m pip install --no-cache-dir . 'pytest==8.3.5'; \
-    python3 -m pip freeze > /opt/scorer-packages.txt
