@@ -1,0 +1,90 @@
+name: olmOCR-Bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: PDF Decompiler commit SHA
+        type: string
+        default: '4f1161655bcf94b84af117408634d0e2d6b6d388'
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+      DATASET_REVISION: 54a96a6fb6a2bd3b297e59869491db4d3625b711
+      EVALUATOR_REVISION: f7cfe4c22098b154c76b6ec950d1c0a464eecf8d
+      PDF_DECOMPILER_OCR_LANGUAGES: eng
+      PDF_DECOMPILER_SEMANTIC_ENABLED: '0'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      OMP_THREAD_LIMIT: '1'
+    steps:
+      - run: echo "BENCH_DIR=$RUNNER_TEMP/olmocr-bench" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.7'
+      - name: Prepare pinned evaluator and input PDFs
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          mkdir -p "$BENCH_DIR"/{candidate,evaluator,report}
+          git archive "$CANDIDATE" | tar -x -C "$BENCH_DIR/candidate"
+          cp scripts/benchmark-public-export.mjs "$BENCH_DIR/candidate/scripts/"
+          curl -fsSL --retry 3 "https://codeload.github.com/allenai/olmocr/tar.gz/$EVALUATOR_REVISION" -o "$BENCH_DIR/evaluator.tar.gz"
+          tar -xzf "$BENCH_DIR/evaluator.tar.gz" --strip-components=1 -C "$BENCH_DIR/evaluator"
+          python -m pip install huggingface_hub==0.36.0 hf-xet==1.2.0 beautifulsoup4==4.14.3 fuzzysearch==0.8.1 lxml==6.0.2 \
+            numpy==2.4.0 pillow==12.1.0 playwright==1.65.2 pypdf==6.10.0 rapidfuzz==3.14.6 tqdm==4.67.1
+          python -m playwright install chromium
+          hf download allenai/olmOCR-bench --repo-type dataset --revision "$DATASET_REVISION" --local-dir "$BENCH_DIR/dataset" --quiet
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd
+      - name: Extract and verify predictions
+        run: |
+          set -euo pipefail
+          cd "$BENCH_DIR/candidate"
+          npm ci
+          {
+            printf 'candidate=%s\nworkflow=%s\ndataset=%s\nevaluator=%s\nlanguages=%s\n' \
+              "$CANDIDATE" "$GITHUB_SHA" "$DATASET_REVISION" "$EVALUATOR_REVISION" "$PDF_DECOMPILER_OCR_LANGUAGES"
+            uname -a
+            lscpu
+            node --version
+            tesseract --version
+            sha256sum /usr/share/tesseract-ocr/*/tessdata/{eng,osd}.traineddata
+            python -m pip freeze
+          } > "$BENCH_DIR/report/environment.txt"
+          data="$BENCH_DIR/dataset/bench_data"
+          node scripts/benchmark-public-export.mjs olmocr "$data/pdfs" "$data/decompiler" >/dev/null
+          [[ $(find "$data/pdfs" -name '*.pdf' | wc -l) -eq 1403 ]]
+          [[ $(find "$data/decompiler" -name '*.md' | wc -l) -eq 1403 ]]
+      - name: Score every official split
+        run: |
+          set -euo pipefail
+          if ! PYTHONPATH="$BENCH_DIR/evaluator" python -m olmocr.bench.benchmark \
+            --dir "$BENCH_DIR/dataset/bench_data" --candidate decompiler > "$BENCH_DIR/score.log" 2>&1; then
+            tail -n 20 "$BENCH_DIR/score.log"
+            exit 1
+          fi
+          sed -n '/^Final Summary with 95% Confidence Intervals:/,$p' "$BENCH_DIR/score.log" > "$BENCH_DIR/report/scores.txt"
+          grep -Eq '^decompiler +: Average Score: [0-9.]+%' "$BENCH_DIR/report/scores.txt"
+          [[ $(grep -Ec '^ +[a-z_]+\.jsonl +' "$BENCH_DIR/report/scores.txt") -eq 7 ]]
+          cat "$BENCH_DIR/report/scores.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: olmocr-bench
+          path: ${{ env.BENCH_DIR }}/report/*.txt
+          retention-days: 30
