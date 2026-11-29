@@ -30,6 +30,7 @@ jobs:
       HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
       HF_HUB_DISABLE_TELEMETRY: '1'
       HF_HUB_DISABLE_PROGRESS_BARS: '1'
+      HF_HUB_DISABLE_XET: '1'
       OMP_THREAD_LIMIT: '1'
     steps:
       - run: echo "BENCH_DIR=$RUNNER_TEMP/omnidocbench" >> "$GITHUB_ENV"
@@ -53,10 +54,16 @@ jobs:
           curl -fsSL --retry 3 "https://codeload.github.com/opendatalab/OmniDocBench/tar.gz/$EVALUATOR_REVISION" -o "$BENCH_DIR/eval.tar.gz"
           echo "08e3ed5f45085cc67fab0c8a43bee317313dc56ea99cc3bbf25f62d0ea0692b2  $BENCH_DIR/eval.tar.gz" | sha256sum -c
           tar -xzf "$BENCH_DIR/eval.tar.gz" --strip-components=1 -C "$BENCH_DIR/official"
-          python -m pip install 'huggingface_hub==0.36.0' 'hf-xet==1.2.0' 'PyMuPDF==1.26.5' 'tqdm==4.67.1'
+          python -m pip install 'huggingface_hub==0.36.0' 'PyMuPDF==1.26.5' 'tqdm==4.67.1'
           if [[ "$DATASET" = full ]]; then
-            hf download opendatalab/OmniDocBench --repo-type dataset --revision "$DATASET_REVISION" \
-              --include 'images/*' OmniDocBench.json --local-dir "$BENCH_DIR/data" --quiet
+            for attempt in 1 2 3; do
+              if hf download opendatalab/OmniDocBench --repo-type dataset --revision "$DATASET_REVISION" \
+                --include 'images/*' OmniDocBench.json --local-dir "$BENCH_DIR/data" --quiet; then
+                break
+              fi
+              [[ "$attempt" -lt 3 ]] || exit 1
+              sleep "$((120 * attempt))"
+            done
           else
             mkdir -p "$BENCH_DIR/data"
             cp -r "$BENCH_DIR/official/demo_data/omnidocbench_demo/images" "$BENCH_DIR/data/"
