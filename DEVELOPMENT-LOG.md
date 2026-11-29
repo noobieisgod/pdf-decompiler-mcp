@@ -107,3 +107,30 @@ Chronological record of substantive autonomous engineering sessions across agent
   - Pure high-`k1` (`k1=1.2, b=0.75`) page BM25 with conservative English plural/singular stemming (`lightStem`): boosted raw blind held-out (`R@5 4/10, MRR@5 0.2250`), but caused topical query regressions on DEV (`9/9 -> 7/9`, dropping AMD `"products and services"` and PepsiCo `"capital expenditures cash flows"` out of top 5 due to high-TF prose repetition and inflected token interference). Rejected in favor of pure language-agnostic exact-token IDF coverage.
 - **Validation performed:** `npm test`, `npm run check`, `npm run docs:check`, `npm run schemas:generate`.
 - **Recommended next action:** Execute Priority A — stage pinned RapidOCR + PP-OCRv6 Small ONNX in a gitignored local venv, run a 40-page frozen stratified evaluation (OmniDocBench EN/ZH/Mixed/all sources + non-native olmOCR) with full latency, peak process-tree RSS, per-document distributions, and numeric precision profiling, and evaluate bounded opt-in experimental local OCR provider integration.
+
+---
+
+## 2026-11-30 01:20 +08:00 — Priority A 40-Page Stratified OCR Evaluation & Session Pause Checkpoint
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon, High)
+- **Starting commit:** `baa0301` (`Improve page BM25 ranking with IDF coverage and high-IDF snippet anchoring (rev 4)`, Windows CI `46287096605` and compatibility `46287096686` both green)
+- **Objective:** Stage pinned `rapidocr==3.10.0` + `onnxruntime==1.32.0` offline in an isolated local venv, run a 40-page stratified OmniDocBench evaluation (20 DEV + 20 blind held-out across 10 strata) plus 15-page scanned olmOCR evaluation with full per-document, numeric, bbox, latency, and peak process-tree RSS profiling, and conclude cleanly at a safe session checkpoint.
+- **Files changed:**
+  - Docs & shared infra: `docs/OCR-EXPERIMENTS.md`, `ROADMAP.md`, `HANDOFF.md`, `DEVELOPMENT-LOG.md` (plus gitignored `artifacts/LOCAL-ENV.md` and `artifacts/ocr-eval-v1/`).
+  - Production `src/`: unchanged since `baa0301` (unfinished RapidOCR provider draft safely preserved under gitignored `artifacts/ocr-eval-v1/provider-draft/`).
+- **Experiments and verified results:**
+  - Verified all three Apache-2.0 PP-OCRv6 Small ONNX models (`PP-OCRv6_det_small.onnx`, `PP-OCRv6_rec_small.onnx`, `ch_ppocr_mobile_v2.0_cls_mobile.onnx`, `31,749,509` bytes) are bundled 100% offline inside `rapidocr==3.10.0` (isolated venv footprint `306.3 MiB`).
+  - **OmniDocBench DEV (`omni-dev-20.json`, SHA-256 `58d0ce2a...`, 20 pages, 10 strata):**
+    - Tesseract 5.5 (`eng+chi_sim+chi_tra`): micro char sim `45.47%` (`14,256/26,142` edits), median `0.581` [0.315, 0.767], numbers `206/262` (`P=78.6%`, `R=40.9%`, `56` false), p50 `2,306 ms`, peak tree RSS `182.9 MiB`.
+    - PP-OCRv6 Small (1 CPU thread): micro char sim **`95.54%`** (`1,165/26,142` edits), median **`0.978`** [0.915, 1.000], numbers **`436/465`** (`P=93.8%`, `R=86.5%`, `29` false), `0/1,893` invalid boxes, init `2,258 ms`, p50 `5,374 ms` (`p90 15,976 ms`), peak tree RSS `960.0 MiB`.
+    - Per-page win/tie/loss: **20 / 0 / 0**.
+  - **OmniDocBench Blind Held-Out (`omni-heldout-20.json`, SHA-256 `0691b9ba...`, 20 unseen pages, 10 strata):**
+    - Tesseract 5.5: micro char sim `59.76%` (`11,585/28,787` edits), median `0.658` [0.433, 0.766], numbers `385/492` (`P=78.2%`, `R=58.3%`, `107` false), p50 `2,786 ms`, peak tree RSS `186.6 MiB`.
+    - PP-OCRv6 Small (1 CPU thread): micro char sim **`93.85%`** (`1,771/28,787` edits), median **`0.965`** [0.923, 0.997], numbers **`530/565`** (`P=93.8%`, `R=80.3%`, `35` false), `0/1,900` invalid boxes, init `1,423 ms`, p50 `5,986 ms` (`p90 14,666 ms`), peak tree RSS `960.1 MiB`.
+    - Per-page win/tie/loss: **20 / 0 / 0** (**40 / 0 / 0 combined**).
+  - **Official olmOCR scanned check (`olmocr-scans-15.json`, SHA-256 `74a79412...`):**
+    - Scanned `long_tiny_text`: Production rev 33 (Tesseract) `21.1% (15/71)` -> RapidOCR PP-OCRv6 + XY-Cut++ **`83.1% (59/71, +62.0 pp)`**.
+    - `old_scans`: Production rev 33 `7.1% (3/42)` -> RapidOCR PP-OCRv6 + XY-Cut++ **`9.5% (4/42)`**.
+- **Preserved unfinished work:** Draft offline worker & provider (`artifacts/ocr-eval-v1/provider-draft/rapidocr-worker.py` and `ocr-rapidocr.mjs`) preserved cleanly outside `src/` before pausing session.
+- **Validation performed:** `npm run check`, `npm run docs:check`, verified clean `git status` and CI green on `baa0301`.
+- **Recommended next action:** Wire the preserved bounded opt-in RapidOCR provider (`ocrEngine: 'tesseract' | 'rapidocr'`, default `'tesseract'`) into `src/`, validate negative controls, resource limits (`ocrThreads=2`), unit/integration tests, and end-to-end blind held-out OmniDocBench + scanned olmOCR results.

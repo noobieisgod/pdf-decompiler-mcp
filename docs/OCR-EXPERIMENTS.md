@@ -51,3 +51,44 @@ The query list was frozen from annotations before replay. Its SHA-256 is `ac5d1d
 All arms returned zero hits on the seven absent queries. Each kept uncertainty warnings on the four empty-source pages. Returned candidate citations used the correct document, generation, and page IDs and stayed inside the page. One source crop was rendered through MCP and fetched as a resource. Its SHA-256 matched. A separate lookup hit a full prose element that exceeded the 2,000-token evidence budget, so snippet retrieval and full element retrieval need separate checks.
 
 This supports a selective recognition path for phrase retrieval. Numeric evidence and large-block retrieval remain open. The next integrated comparison needs bounded recognizer startup and inference, retained line geometry, and an explicit rule for keeping uncertain numbers separate from verified values. Performance profiling remains paused.
+
+## Expanded 40-page stratified evaluation and resource profiling (Priority A gate)
+
+To resolve the small-sample and resource-profiling limitations above, a fresh 40-page stratified OmniDocBench evaluation (20 development + 20 blind held-out, disjoint from all 15 earlier diagnostic pages and excluding files `> 16 MiB`) was frozen across 10 balanced strata (`book_en`, `book_zh`, `newspaper`, `academic_literature`, `PPT2PDF`, `colorful_textbook`, `exam_paper`, `research_report`, `note`, `en_ch_mixed`; 2 pages per stratum per split, distinct inferred document families):
+
+- Development manifest SHA-256: `58d0ce2a93206134a669fb84f17c4a9fc19d2eaa485cb5ddd721d6ceac7984ca` (`omni-dev-20.json`, 20 pages, 26,142 annotated characters).
+- Blind held-out manifest SHA-256: `0691b9ba992aa7020097ab0ee737d8ea242f903102032db5d7bec8cdfb70ed76` (`omni-heldout-20.json`, 20 pages, 28,787 annotated characters).
+
+Both arms ran on identical MuPDF page renders (`<= 1,800 px` longest edge, PNG) on Windows 11 (Ryzen 5 7500F CPU-only, 32 GB RAM):
+
+- **Tesseract 5.5.0 raw arm:** `eng+chi_sim+chi_tra`, `--psm 3`, physical raster DPI, per-page subprocess.
+- **RapidOCR 3.10.0 + ONNX Runtime 1.32.0 arm:** CPU execution provider (`intra_op_num_threads=1`, `inter_op_num_threads=1`, `Det.limit_side_len=1800`, `Global.text_score=0.5`), 100% offline using the three Apache-2.0 ONNX weights bundled inside `rapidocr==3.10.0` (`PP-OCRv6_det_small.onnx`, `PP-OCRv6_rec_small.onnx`, `ch_ppocr_mobile_v2.0_cls_mobile.onnx`, totaling `31,749,509` bytes; isolated Python venv disk footprint `306.3 MiB`). Peak process-tree RSS was sampled every 25 ms via `psutil`.
+
+### Paired OmniDocBench results (40 pages: 20 dev + 20 blind held-out)
+
+| Split / Arm | Char similarity (micro) | Edits / GT chars | Per-page sim median [p25, p75] (mean) | Numeric matches / pred (P / R / false) | Invalid boxes | Init / p50 / p90 latency | Peak tree RSS |
+| --- | ---: | ---: | --- | --- | ---: | --- | ---: |
+| **DEV (20)** — Tesseract 5.5 | 45.47% | 14,256 / 26,142 | 0.581 [0.315, 0.767] (0.513) | 206 / 262 (78.6% / 40.9% / 56) | 0 / 7,401 | — / 2,306 ms / 5,854 ms | 182.9 MiB |
+| **DEV (20)** — PP-OCRv6 Small | **95.54%** | **1,165 / 26,142** | **0.978 [0.915, 1.000] (0.957)** | **436 / 465 (93.8% / 86.5% / 29)** | **0 / 1,893** | 2,258 ms / 5,374 ms / 15,976 ms | 960.0 MiB |
+| **Blind Held-Out (20)** — Tesseract 5.5 | 59.76% | 11,585 / 28,787 | 0.658 [0.433, 0.766] (0.585) | 385 / 492 (78.2% / 58.3% / 107) | 0 / 7,658 | — / 2,786 ms / 6,429 ms | 186.6 MiB |
+| **Blind Held-Out (20)** — PP-OCRv6 Small | **93.85%** | **1,771 / 28,787** | **0.965 [0.923, 0.997] (0.885)** | **530 / 565 (93.8% / 80.3% / 35)** | **0 / 1,900** | 1,423 ms / 5,986 ms / 14,666 ms | 960.1 MiB |
+
+- **Per-document win/tie/loss rate:** PP-OCRv6 Small won **20 / 0 / 0** on DEV and **20 / 0 / 0** on blind held-out (**40 / 0 / 0 combined**, outperforming Tesseract on every single page across all 10 strata).
+- **Per-stratum blind held-out mean similarity (Tesseract -> PP-OCRv6):** `research_report` `0.556 -> 0.999` (`501 -> 1` edit), `newspaper` `0.453 -> 0.992` (`6,340 -> 97`), `PPT2PDF` `0.701 -> 0.987`, `colorful_textbook` `0.833 -> 0.968`, `en_ch_mixed` `0.528 -> 0.962`, `book_zh` `0.456 -> 0.948`, `academic_literature` `0.628 -> 0.925`, `book_en` `0.823 -> 0.881`, `exam_paper` `0.711 -> 0.875`, `note` `0.157 -> 0.316`.
+- **Numeric fidelity:** Across both splits, PP-OCRv6 Small achieved `93.8%` numeric precision (vs. Tesseract `78.2%–78.6%`), doubled numeric recall (`80.3%–86.5%` vs. `40.9%–58.3%`), and cut false numbers by 2×–3× (`29` vs. `56` on DEV; `35` vs. `107` on blind held-out), though 29–35 false numbers remain and require explicit low-confidence numeric warnings in any production integration.
+
+### Official olmOCR-Bench scanned-page check (`olmocr-scans-15.json`)
+
+On 14 scorable scanned olmOCR pages (6 non-native `long_tiny_text` pages from the frozen DEV split + 8 `old_scans` pages, manifest SHA-256 `74a794129f5dc742739f8b9d27a855e6ae4f11c88e9ec83a6f84b2140dc173f9`; the single scanned `tables` entry was skipped due to `tables.jsonl` path naming in the manifest), pairing PP-OCRv6 Small lines with Decompiler's rev 33 XY-Cut++ `buildTextBlocks` was scored with the unmodified official olmOCR evaluator (`f7cfe4c2`):
+
+| Split | Production rev 33 (Tesseract 5.5) | RapidOCR PP-OCRv6 Small + XY-Cut++ |
+| --- | ---: | ---: |
+| Scanned `long_tiny_text` (71 tests) | 21.1% (15 / 71) | **83.1% (59 / 71, +62.0 pp)** |
+| `old_scans` (42 tests) | 7.1% (3 / 42) | **9.5% (4 / 42)** |
+
+### Priority A decision-gate verdict
+
+The Priority A evaluation gate **PASSES** for designing a **bounded, opt-in experimental local OCR provider (`ocrEngine: 'rapidocr'`, keeping `'tesseract'` as default)**:
+
+- Broad per-document wins (`40/40` pages across 10 strata), strong blind held-out generalization, 100% valid bounding boxes, lower false-number rate than Tesseract, and `+62.0 pp` on scanned olmOCR `long_tiny_text`.
+- **Resource & safety constraints to enforce in integration:** Peak process-tree RSS reached `960 MiB` (within the 2 GiB subprocess cap, but 5× Tesseract's `183–187 MiB`), warm single-thread latency is `5.4–6.0 s/page` (`p90 ~15 s`), and cold init is `1.4–2.3 s`. Any opt-in provider must keep Tesseract as default, require explicit opt-in (`PDF_DECOMPILER_OCR_ENGINE=rapidocr`), run offline in an isolated `python -I` worker reused per extraction session with strict per-page deadlines and `SIGKILL` cleanup, preserve separate cache generation fingerprints, pass blank/photo/vector negative controls with zero hallucinations, and emit explicit `ocr_uncertain_numbers` warnings when digit-bearing lines have confidence `< 0.90`.

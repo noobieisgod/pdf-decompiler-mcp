@@ -6,26 +6,30 @@ Current official extraction baselines (`4d342e4f9f5696a87362e584b9dc2f95a96aa9e6
 
 ### Priority A: Modern Local OCR Evaluation and Bounded Integration
 
-- **Goal:** Expand paired recognition comparisons (PP-OCRv6 Small via RapidOCR/ONNX Runtime vs. Tesseract 5.5 vs. production pipeline) onto larger frozen, stratified dev and held-out subsets covering diverse document types, scripts, densities, historical scans, and complex layouts.
-- **Metrics:** Character/word edit distance, detection coverage, numerical accuracy and false-number rates, bbox validity, empty prediction rate, cold/warm latency, peak process-tree RAM, and runtime/model installation footprint (CPU-only).
-- **Decision Gate:** Only build a bounded experimental OCR provider (preserving subprocess isolation, deadlines, memory limits, provenance, and numeric uncertainty warnings) if per-document distributions confirm broad gains beyond single-page outliers and CPU resource budgets remain practical. Do not replace the production default until integrated end-to-end validation passes.
+- **Status:** **Evaluation gate PASSED** (`docs/OCR-EXPERIMENTS.md`: 40/40 per-page win rate on fresh 20-dev + 20-blind-heldout OmniDocBench across 10 strata; held-out char similarity `59.8% -> 93.9%`, numeric precision `78.2% -> 93.8%` with 3× fewer false numbers, `0/3,793` invalid boxes, `+62.0 pp` on scanned olmOCR `long_tiny_text`; CPU-only peak RSS `960 MiB`, warm median `5.4–6.0 s/page`).
+- **Next:** Complete and validate the bounded, opt-in experimental local OCR provider (`ocrEngine: 'rapidocr'`, default remains `'tesseract'`) from the preserved prototype in `artifacts/ocr-eval-v1/provider-draft/`, enforcing isolated `python -I` execution, offline bundled Apache-2.0 ONNX weights, per-page deadlines, separate cache generation fingerprints, zero-hallucination negative controls, and explicit `ocr_uncertain_numbers` warnings. Do not replace the production default until integrated end-to-end validation and resource profiling pass.
 
 ### Priority B: Independent Deterministic Layout and Reading-Order Reconstruction
 
-- **Goal:** Audit and replace fragile fixed-point heuristics in `src/extract/text.mjs` (`buildTextLines`, `buildHorizontalTextBlocks`, `orderBlocks`) that fragment multicolumn prose, misorder 3+ column and mixed spanning/column layouts, and break on tiny-text or large-page coordinate scales.
-- **Research Inputs:** Actual source implementations of OpenDataLoader (`XYCutPlusPlusSorter`), LiteParse, EdgeParse, pdfplumber, jztan/pdf-mcp, and recursive XY-Cut literature.
-- **Decision Gate:** Separate segmentation/reading-order quality from OCR quality by evaluating on identical native spans and geometry across frozen dev and held-out splits (olmOCR `multi_column`, `long_tiny_text`, `headers_footers`; OmniDocBench reading-order). Promote into production only when held-out splits show clear gains with zero regressions across all 122 repository tests and negative controls.
+- **Status:** **Shipped (`9149f21` + `af43721`, `EXTRACTION_REVISION = 32`, `MARKDOWN_SERIALIZER_REVISION = 3`, CI green).**
+- **Verified results ([docs/LAYOUT-EXPERIMENTS.md](docs/LAYOUT-EXPERIMENTS.md)):** Blind held-out olmOCR (90 unseen PDFs, 421 tests): `multi_column` `21.4% -> 57.9%`, `long_tiny_text` `16.5% -> 47.2%`, overall micro `27.3% -> 46.1%`.
+- **Remaining:** Further multi-column / rotated-scan / historical spread refinements as informed by full benchmarks.
 
 ### Priority C: Table Reconstruction and Content Preservation
 
-- **Goal:** Diagnose why 428/485 annotated OmniDocBench table segments on nonempty pages were unmatched and why olmOCR `tables` scored 29.7%. Separate table detection misses, text assignment errors, missing body rows, header errors, false positives, serialization mismatches, and OCR errors.
-- **Decision Gate:** Preserve all recognized text when structural inference is uncertain; retain verified native financial/banded/tagged table fidelity; adopt geometric or lightweight structural improvements only with held-out TEDS / olmOCR table gains and zero negative-control regressions.
+- **Status:** **Native vector tables shipped (`310d6ad`, `EXTRACTION_REVISION = 33`, CI green); scanned/OmniDocBench tables still open.**
+- **Verified results ([docs/TABLE-EXPERIMENTS.md](docs/TABLE-EXPERIMENTS.md)):** Added bounded MuPDF page-vector extraction (`withMupdfPageVectors`) and two-tier generalized vector lattice + booktabs table reconstruction (`src/extract/vector-lattice-tables.mjs`) while preserving banded financial tables (`readBands`). Blind held-out olmOCR `tables` improved `39.4% -> 52.9%` (`+13.5 pp`), DEV `tables` `34.5% -> 64.5%` (`+30.0 pp`), overall blind held-out micro `46.1% -> 49.9%` (`+22.6 pp` over `4d342e4`).
+- **Remaining:** Scanned / raster table reconstruction (608/665 OmniDocBench table segments had `has_pred=False` on baseline) once bounded modern OCR lands, plus purely borderless native tables.
 
 ### Priority D: Unbiased Comparative MCP Retrieval Evaluation
 
-- **Goal:** Expand the FinanceBench retrieval harness (`scripts/benchmark-mcp-retrieval.mjs`) beyond the 3-question pilot and 6 manually reformulated queries using frozen, independently authored queries and evidence labels.
-- **Metrics:** Evidence recall@k, citation and bbox correctness, numerical fidelity, wire/excerpt token budgets, failure rates, latency, and peak RAM against jztan/pdf-mcp and transparent baselines.
-- **Decision Gate:** Do not claim official end-to-end QA benchmark results from retrieval-only runs; defer full agentic QA loops until core extraction and layout bottlenecks are materially reduced.
+- **Status:** **BM25 page-ranking & snippet anchoring shipped (`baa0301`, `BM25_SEARCH_REVISION = 4`, CI green); broader comparative evaluation still open.**
+- **Verified results ([docs/MCP-RETRIEVAL-EVALUATION.md](docs/MCP-RETRIEVAL-EVALUATION.md)):** Replaced unweighted `terms.size` with language-agnostic page-IDF-weighted distinct-term coverage + soft page/element BM25 and high-IDF snippet anchoring. Achieved `9/9` R@5 (`MRR@5 0.5463`) on DEV topical queries in compact 2k budget, `1/9 -> 2/9` R@5 on DEV raw questions, and `1/10 -> 2/10` R@5 (`MRR@5 0.0333 -> 0.0700`) on 10 previously unseen blind held-out FinanceBench questions.
+- **Remaining:** Run head-to-head stdio MCP comparison (`jztan/pdf-mcp==3.8.0` vs Decompiler rev 33 / BM25 rev 4) across the expanded 19-question set (measuring latency, RAM, citation/bbox fidelity, and numerical accuracy) and evaluate optional hybrid/semantic retrieval for vocabulary-mismatch queries.
+
+### Full Official Benchmark Decision Gate
+
+- Defer multi-hour full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 re-runs until the bounded opt-in RapidOCR provider (Priority A) is integrated and verified on subsets, then run full benchmarks (comparing default Tesseract and opt-in RapidOCR modes transparently).
 
 ---
 
