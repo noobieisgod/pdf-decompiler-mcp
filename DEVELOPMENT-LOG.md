@@ -83,3 +83,27 @@ Chronological record of substantive autonomous engineering sessions across agent
   - Scanned/raster tables (especially OmniDocBench's 608/665 missing table predictions and 456/1,651 empty pages) are still gated by OCR quality and `ocr-tables.mjs`.
   - RapidOCR / PP-OCRv6 Small ONNX weights are not yet staged locally for expanded Priority A evaluation.
 - **Recommended next action:** Investigate Priority A (audit OmniDocBench empty pages & unmatched tables + stage pinned RapidOCR/PP-OCRv6 Small in an isolated local venv for expanded multi-document OCR evaluation) and Priority D (unbiased expanded FinanceBench MCP retrieval benchmark measuring revision 33 impact vs `jztan/pdf-mcp`).
+
+---
+
+## 2026-11-30 00:58 +08:00 — Priority D IDF-Weighted Page BM25 & High-IDF Snippet Anchoring (`BM25_SEARCH_REVISION = 4`)
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon, High)
+- **Starting commit:** `310d6ad` (`Add generalized vector lattice and booktabs table reconstruction (rev 33)`, Windows CI `46285263085` green)
+- **Objective:** Audit `src/search/bm25.mjs` ranking and snippet bugs on FinanceBench, evaluate across all 19 local FinanceBench questions (9 DEV + 10 previously unseen blind held-out) plus 9 topical queries, and integrate a clean, language-agnostic retrieval improvement with zero topical regression.
+- **Files changed:**
+  - Production code: `src/search/bm25.mjs` (`BM25_SEARCH_REVISION = 4`; persisted `BM25_INDEX_VERSION = 4` unchanged).
+  - Tests: `test/search-bm25.test.mjs` (added 2 tests for IDF-weighted page ranking over stopwords and high-IDF snippet anchoring).
+  - Docs & shared infra: `docs/MCP-RETRIEVAL-EVALUATION.md`, `docs/ARCHITECTURE.md`, `HANDOFF.md`, `DEVELOPMENT-LOG.md`.
+- **Experiments and verified results:**
+  - Frozen manifests under `artifacts/financebench/`: `dev-9.json` (`f03d8ece...`) and `blind-heldout-10.json` (`f1dae553...`).
+  - Replaced unweighted `b.terms.size - a.terms.size` with page-IDF-weighted distinct-term coverage + soft page BM25 (`k1=0.4, b=0.3`) + best-element BM25 (`idfCoverage * 2.0 + 0.5 * softPageBm25 + 0.35 * bestMatch.score`), preserving exact phrase occurrence priority first, and replaced earliest-token `Math.min` snippet anchoring with highest-page-IDF matched token anchoring.
+  - Verified end-to-end `DocumentManager.search` (compact citations, 2,000-token / 12,000-byte budget):
+    - DEV (9) topical queries: **R@1 3/9, R@3 6/9, R@5 9/9 (100%), MRR@5 0.5463**, 9/9 fit inside 2k budget.
+    - DEV (9) raw questions: baseline `R@5 1/9 (MRR@5 0.1111)` -> **`R@5 2/9 (MRR@5 0.1333)`** (ties `pypdf-bm25`).
+    - Blind held-out (10) raw questions: baseline `R@5 1/10 (MRR@5 0.0333)` -> **`R@5 2/10 (MRR@5 0.0700)`** (`pypdf-bm25`: `R@5 4/10, MRR@5 0.1150`).
+  - Speed verification of rev 33 across 1,522 real SEC filing pages (`PEPSICO_2021_10K` 549pp in 6.67s, `JPMORGAN_2023Q2_10Q` 217pp in 7.06s, `CORNING_2022_10K` 159pp in 6.45s).
+- **Rejected approaches:**
+  - Pure high-`k1` (`k1=1.2, b=0.75`) page BM25 with conservative English plural/singular stemming (`lightStem`): boosted raw blind held-out (`R@5 4/10, MRR@5 0.2250`), but caused topical query regressions on DEV (`9/9 -> 7/9`, dropping AMD `"products and services"` and PepsiCo `"capital expenditures cash flows"` out of top 5 due to high-TF prose repetition and inflected token interference). Rejected in favor of pure language-agnostic exact-token IDF coverage.
+- **Validation performed:** `npm test`, `npm run check`, `npm run docs:check`, `npm run schemas:generate`.
+- **Recommended next action:** Execute Priority A — stage pinned RapidOCR + PP-OCRv6 Small ONNX in a gitignored local venv, run a 40-page frozen stratified evaluation (OmniDocBench EN/ZH/Mixed/all sources + non-native olmOCR) with full latency, peak process-tree RSS, per-document distributions, and numeric precision profiling, and evaluate bounded opt-in experimental local OCR provider integration.

@@ -3,10 +3,46 @@ import { PdfDecompilerError } from '../core/errors.mjs';
 const TOKEN_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]|[[\p{L}\p{N}]--[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]]+/gv;
 const MAX_PHRASE_TOKENS = 64;
 export const BM25_INDEX_VERSION = 4;
-export const BM25_SEARCH_REVISION = 3;
+export const BM25_SEARCH_REVISION = 4;
+
+const pageStatsCache = new WeakMap();
 
 export function tokenize(value) {
     return String(value || '').normalize('NFKC').toLocaleLowerCase('und').match(TOKEN_PATTERN) || [];
+}
+
+function getPageStats(index) {
+    let cached = pageStatsCache.get(index);
+    if (cached) return cached;
+    const pageDf = Object.create(null);
+    const pageLengths = new Map();
+    const pageSeen = new Map();
+
+    for (const doc of index.documents) {
+        pageLengths.set(doc.page, (pageLengths.get(doc.page) || 0) + doc.length);
+        let seen = pageSeen.get(doc.page);
+        if (!seen) {
+            seen = new Set();
+            pageSeen.set(doc.page, seen);
+        }
+        for (const tok of Object.keys(doc.positions)) {
+            if (!seen.has(tok)) {
+                seen.add(tok);
+                pageDf[tok] = (pageDf[tok] || 0) + 1;
+            }
+        }
+    }
+    const numPages = Math.max(1, pageLengths.size);
+    let totalLen = 0;
+    for (const length of pageLengths.values()) totalLen += length;
+    cached = {
+        numPages,
+        pageDf,
+        pageLengths,
+        avgPageLen: Math.max(1, totalLen / numPages),
+    };
+    pageStatsCache.set(index, cached);
+    return cached;
 }
 
 export function citeMatchingTableCell(result, elements, queryTokens, phrase) {
@@ -109,7 +145,22 @@ function hasPosition(positions, target) {
     return positions[start] === target;
 }
 
-function excerpt(index, document, matchedTerms, phraseStart, limit) {
+function selectAnchorPosition(document, matchedTerms, termWeights) {
+    let bestWeight = -1;
+    let bestPosition = Infinity;
+    for (const token of matchedTerms) {
+        const pos = document.positions[token]?.[0];
+        if (pos === undefined) continue;
+        const weight = termWeights?.get(token) ?? 0;
+        if (weight > bestWeight + 1e-9 || (Math.abs(weight - bestWeight) <= 1e-9 && pos < bestPosition)) {
+            bestWeight = weight;
+            bestPosition = pos;
+        }
+    }
+    return Number.isFinite(bestPosition) ? bestPosition : 0;
+}
+
+function excerpt(index, document, matchedTerms, phraseStart, limit, termWeights = null) {
     const text = phraseStart === null ? document.text : document.text.normalize('NFKC');
     if (text.length <= limit) {
         if (phraseStart !== null || !document.context || text.length === limit) return text;
@@ -124,7 +175,7 @@ function excerpt(index, document, matchedTerms, phraseStart, limit) {
         return prefix + text + (after && trailing > 0 ? '\n' + after.slice(0, trailing) : '');
     }
 
-    const position = phraseStart ?? matchedTerms.reduce((first, token) => Math.min(first, document.positions[token][0]), Infinity);
+    const position = phraseStart ?? selectAnchorPosition(document, matchedTerms, termWeights);
     const display = text.normalize('NFKC');
     const lower = display.toLocaleLowerCase('und');
     let tokenPosition = 0;
@@ -148,7 +199,7 @@ function excerpt(index, document, matchedTerms, phraseStart, limit) {
     return display.slice(0, limit);
 }
 
-function searchResult(index, document, matchedTerms, phraseStart, score, snippetChars) {
+function searchResult(index, document, matchedTerms, phraseStart, score, snippetChars, termWeights = null) {
     return {
         id: document.id,
         page: document.page,
@@ -156,7 +207,7 @@ function searchResult(index, document, matchedTerms, phraseStart, score, snippet
         readingOrder: document.readingOrder,
         score,
         matchedTerms,
-        snippet: excerpt(index, document, matchedTerms, phraseStart, snippetChars),
+        snippet: excerpt(index, document, matchedTerms, phraseStart, snippetChars, termWeights),
         citation: document.citation,
         citations: [document.citation],
         contributingElementIds: [document.id],
@@ -174,10 +225,18 @@ export function searchBm25(index, query, options = {}) {
     const b = 0.75;
     const { total = index.documents.length, averageLength: meanLength = index.averageLength, documentFrequency = index.documentFrequency } = options.statistics || {};
     const averageLength = Math.max(1, meanLength);
+    const { numPages, pageDf, pageLengths, avgPageLen } = getPageStats(index);
+
+    const termWeights = new Map();
     const queryWeights = queryTokens.map(token => {
-        const df = Object.hasOwn(documentFrequency, token) ? documentFrequency[token] : 0;
-        return [token, Math.log(1 + ((total - df + 0.5) / (df + 0.5)))];
+        const elemDf = Object.hasOwn(documentFrequency, token) ? documentFrequency[token] : 0;
+        const elemIdf = Math.log(1 + ((total - elemDf + 0.5) / (elemDf + 0.5)));
+        const pDf = Object.hasOwn(pageDf, token) ? pageDf[token] : 0;
+        const pageIdf = Math.log(1 + ((numPages - pDf + 0.5) / (pDf + 0.5)));
+        termWeights.set(token, pageIdf);
+        return [token, elemIdf, pageIdf];
     });
+
     const pageSet = options.pages ? new Set(options.pages) : null;
     const typeSet = options.elementTypes ? new Set(options.elementTypes) : null;
     const matches = [];
@@ -209,9 +268,16 @@ export function searchBm25(index, query, options = {}) {
             }
             if (options.phrase && !occurrences) continue;
             if (pageMatches) {
-                const pageMatch = pageMatches.get(document.page) || { occurrences: 0, terms: new Set(), bestMatch: null };
+                const pageMatch = pageMatches.get(document.page) || {
+                    occurrences: 0,
+                    termFreqs: new Map(),
+                    bestMatch: null,
+                };
                 pageMatch.occurrences += occurrences;
-                matchedTerms.forEach(term => pageMatch.terms.add(term));
+                for (const term of matchedTerms) {
+                    const tf = document.positions[term]?.length || 0;
+                    pageMatch.termFreqs.set(term, (pageMatch.termFreqs.get(term) || 0) + tf);
+                }
                 const best = pageMatch.bestMatch;
                 const isExact = phraseStart !== null;
                 if (!best || (isExact && best.phraseStart === null) || (isExact === (best.phraseStart !== null) && score > best.score)) {
@@ -219,15 +285,32 @@ export function searchBm25(index, query, options = {}) {
                 }
                 pageMatches.set(document.page, pageMatch);
             } else {
-                matches.push(searchResult(index, document, matchedTerms, phraseStart, score, snippetChars));
+                matches.push(searchResult(index, document, matchedTerms, phraseStart, score, snippetChars, termWeights));
             }
         }
     }
     if (pageMatches) {
-        return [...pageMatches.values()]
-            .sort((a, b) => b.occurrences - a.occurrences || b.terms.size - a.terms.size
-                || b.bestMatch.score - a.bestMatch.score || a.bestMatch.document.page - b.bestMatch.document.page)
-            .map(({ bestMatch: { document, matchedTerms, phraseStart, score } }) => searchResult(index, document, matchedTerms, phraseStart, score, snippetChars));
+        const rankedPages = [];
+        for (const [page, pageMatch] of pageMatches.entries()) {
+            const pLen = pageLengths.get(page) || avgPageLen;
+            let idfCoverage = 0;
+            let softPageBm25 = 0;
+            for (const [term, tf] of pageMatch.termFreqs.entries()) {
+                const pIdf = termWeights.get(term) || 0;
+                idfCoverage += pIdf;
+                const denom = tf + 0.4 * (0.7 + 0.3 * pLen / avgPageLen);
+                softPageBm25 += pIdf * ((tf * 1.4) / denom);
+            }
+            const pageScore = idfCoverage * 2.0 + 0.5 * softPageBm25 + 0.35 * pageMatch.bestMatch.score;
+            rankedPages.push({ pageMatch, pageScore });
+        }
+        return rankedPages
+            .sort((a, b) => b.pageMatch.occurrences - a.pageMatch.occurrences
+                || b.pageScore - a.pageScore
+                || b.pageMatch.bestMatch.score - a.pageMatch.bestMatch.score
+                || a.pageMatch.bestMatch.document.page - b.pageMatch.bestMatch.document.page)
+            .map(({ pageMatch: { bestMatch: { document, matchedTerms, phraseStart, score } } }) =>
+                searchResult(index, document, matchedTerms, phraseStart, score, snippetChars, termWeights));
     }
     const grouped = [];
     for (const match of matches.sort((a, b) => a.page - b.page || a.readingOrder - b.readingOrder || a.id.localeCompare(b.id))) {

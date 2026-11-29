@@ -97,3 +97,20 @@ Identical queries on jztan/pdf-mcp 3.8.0 recovered 0/6 with the original questio
 Compact mode fit all five ranked results and all six labeled pages in Decompiler's original 2,000 estimated-token and 12,000-byte request budgets. For the same five hits, the serialized hit arrays were 36.8% to 46.5% smaller, excluding outer envelope metadata. Every hit retained its order, score, snippet, source element, and exact bounding box after restoring the two identifiers from the response envelope. The result establishes payload savings for these ranked hits. Answer accuracy and wider retrieval quality remain unmeasured.
 
 To reproduce the paired format check, supply the six frozen cases to the retrieval runner with the topical query in each case's `question` field. Run the Decompiler arm with `PDF_RETRIEVAL_ENGINE=decompiler` and repeat with `PDF_RETRIEVAL_CITATION_DETAIL=compact`. The compact mode is opt-in, and the original query and ranking behavior remain available. [Tool reference](TOOLS.md#pdf_search)
+
+## IDF-weighted page coverage and high-IDF snippet anchoring (`BM25_SEARCH_REVISION = 4`)
+
+Auditing `src/search/bm25.mjs` identified two language-agnostic ranking and excerpt weaknesses in page-granularity search:
+
+1. **Unweighted distinct-term coverage (`b.terms.size - a.terms.size`):** Pages were sorted by raw distinct matched query-term count before BM25 score, letting prose pages matching common function words outrank concise financial table pages matching rarer domain terms.
+2. **Earliest-token snippet anchoring (`Math.min` across all matched terms):** On elements longer than `snippetChars`, `excerpt()` centered on the earliest occurrence of *any* matched query token (often a stopword near offset 0), truncating rarer evidence terms further down the block or table.
+
+Replacing unweighted `terms.size` with page-IDF-weighted distinct-term coverage combined with soft page BM25 (`k1 = 0.4, b = 0.3`) and best-element BM25 (`idfCoverage * 2.0 + 0.5 * softPageBm25 + 0.35 * bestMatch.score`, while keeping exact-phrase occurrence count strictly first and persisted `BM25_INDEX_VERSION = 4` unchanged), plus centering long non-phrase excerpts on the highest-page-IDF matched token, was evaluated across all 19 FinanceBench questions matching the 9 local filings (9 previously seen DEV questions, manifest SHA-256 `f03d8eceb5e1fb6eec19cf8d5e5dd374a7a25fccf54ff1c03245e4e84d79170a`, and 10 previously unseen blind held-out questions, manifest SHA-256 `f1dae553e202fdb04a9bd9f1273ca03d4a6e1b0d0fbc603165ec754eb5c8c4f3`, using compact citations under the 2,000-token / 12,000-byte request budget):
+
+| Split / Query Mode | Baseline (`BM25_SEARCH_REVISION = 3`) | `pypdf-bm25` baseline | **IDF-weighted coverage (`BM25_SEARCH_REVISION = 4`)** |
+| --- | --- | --- | --- |
+| DEV (9) — Topical queries | — (6/6 on 6-question subset) | — | **R@1 3/9, R@3 6/9, R@5 9/9, MRR@5 0.5463** (9/9 fit 2k budget) |
+| DEV (9) — Raw unmodified questions | R@5 1/9, MRR@5 0.1111 | R@5 2/9, MRR@5 0.1333 | **R@5 2/9, MRR@5 0.1333** (9/9 fit 2k budget) |
+| Blind held-out (10) — Raw unmodified questions | R@5 1/10, MRR@5 0.0333 | R@5 4/10, MRR@5 0.1150 | **R@5 2/10, MRR@5 0.0700** (10/10 fit 2k budget) |
+
+An English-only plural/singular suffix fallback prototype improved raw blind held-out recall further (`R@5 4/10`, `MRR@5 0.2250`), but degraded exact topical precision (`R@5 7/9` on DEV topical queries when high-TF inflected terms displaced exact table headings) and introduced language-specific bias; it was rejected in favor of the pure language-agnostic IDF-coverage ranker. Natural-language vocabulary mismatch (e.g., `"working capital"` vs. `"current assets"` / `"current liabilities"`) remains a lexical retrieval boundary best addressed by agent query formulation or semantic/hybrid search.

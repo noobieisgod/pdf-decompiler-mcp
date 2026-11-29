@@ -129,3 +129,33 @@ test('phrase search finds consecutive Chinese and Japanese characters within sen
     }
     assert.deepEqual(searchBm25(index, '安全資訊', { phrase: true }), []);
 });
+
+test('page search weights rare domain terms over common stopwords instead of unweighted term counts', () => {
+    const raw = rawDocument(4);
+    const block = (text, y = 10) => ({ text, role: 'text', bbox: { x: 10, y, width: 320, height: 12 } });
+    raw.pages.forEach(page => { page.tables = []; });
+    // Pages 1, 2, 3 all contain common prose words ("what", "is", "the", "for", "amount", "report")
+    raw.pages[0].textBlocks = [block('What is the amount for the annual report overview')];
+    raw.pages[1].textBlocks = [block('What is the amount for the quarterly report summary')];
+    raw.pages[2].textBlocks = [block('What is the amount for the consolidated report notes')];
+    // Page 4 is a concise table-like page containing only the rare domain terms
+    raw.pages[3].textBlocks = [block('Capital expenditures 2022 450 million')];
+    const index = buildBm25(buildCanonicalModel(Buffer.from('%PDF-idf-page'), raw, config, 'deps'));
+    const hits = searchBm25(index, 'What is the capital expenditures amount for the report', { granularity: 'page' });
+    assert.equal(hits[0].page, 4);
+    assert.equal(searchBm25(index, 'capital expenditures', { phrase: true })[0].page, 4);
+});
+
+test('long excerpts anchor on the highest-IDF matched term instead of an earlier common word', () => {
+    const raw = rawDocument(3);
+    const block = text => ({ text, role: 'text', bbox: { x: 10, y: 10, width: 320, height: 12 } });
+    raw.pages.forEach(page => { page.tables = []; });
+    raw.pages[0].textBlocks = [block('The company reports quarterly updates.')];
+    raw.pages[1].textBlocks = [block('The company reports annual updates.')];
+    raw.pages[2].textBlocks = [block('The opening boilerplate. ' + 'filler text here. '.repeat(60) + 'Consolidated EBITDAR reached $842 million.')];
+    const index = buildBm25(buildCanonicalModel(Buffer.from('%PDF-idf-excerpt'), raw, config, 'deps'));
+    const [hit] = searchBm25(index, 'the ebitdar', { granularity: 'page', snippetChars: 120 });
+    assert.equal(hit.page, 3);
+    assert.match(hit.snippet, /EBITDAR reached \$842 million/);
+    assert.ok(hit.snippet.length <= 120);
+});

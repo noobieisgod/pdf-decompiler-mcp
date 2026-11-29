@@ -1,8 +1,8 @@
 # Handoff
 
-**Last updated:** 2026-11-30 (Google Antigravity / Gemini 4 Neon — shipped Priority C generalized vector lattice + booktabs table engine, `EXTRACTION_REVISION = 33`)  
+**Last updated:** 2026-11-30 (Google Antigravity / Gemini 4 Neon — shipped Priority C vector tables rev 33 + Priority D IDF-weighted page BM25 rev 4)  
 **Active branch:** `main`  
-**Previous pushed commit:** `af43721` (`Regenerate schemas for extraction revision 32` — Windows CI `46282811993` and compatibility `46282811969` both GREEN)  
+**Previous pushed commit:** `310d6ad` (`Add generalized vector lattice and booktabs table reconstruction (rev 33)` — Windows CI `46285263085` and compatibility `46285263072` both GREEN)  
 **Working tree notes:** Five `schemas/*.json` files (`pdf_close.output`, `pdf_get_pages.input`, `pdf_open.output`, `pdf_render_page.input`, `pdf_render_page.output`) had pre-existing CRLF/LF-only git status entries (`git diff -w --stat` empty), plus untracked `test/fixtures/generated/desktop.ini`; left untouched per collaboration rules.
 
 ## Architecture Map
@@ -34,6 +34,9 @@
    - Added unit tests for lattice spans, packed-span word splitting, empty-gutter pruning, booktabs headers, and newspaper prose-grid negative controls in `test/extraction-correctness.test.mjs`; regenerated JSON schemas (`npm run schemas:generate`).
    - Full details in [docs/TABLE-EXPERIMENTS.md](docs/TABLE-EXPERIMENTS.md).
    - **Validation passed:** `npm test` (111 pass, 0 fail, 15 skipped), `npm run test:local-pdfs`, `node scripts/test-local-pdfs.mjs corrective`, `npm run check`, `npm run docs:check`, `npm run fixtures:verify`, `npm run evaluation:verify`, `npm run license:check`.
+3. **Priority D — Language-Agnostic IDF-Weighted Page BM25 & High-IDF Snippet Anchoring (`BM25_SEARCH_REVISION = 4`, verified):**
+   - Fixed unweighted `b.terms.size` page ranking and earliest-token (`Math.min`) snippet anchoring in `src/search/bm25.mjs` while preserving persisted `BM25_INDEX_VERSION = 4` and exact-phrase priority.
+   - Verified on 19 FinanceBench questions (9 DEV + 10 blind held-out, compact 2,000-token budget): DEV topical queries **9/9 R@5, 6/9 R@3, 3/9 R@1, MRR@5 0.5463**; DEV raw `1/9 -> 2/9` R@5 (`MRR@5 0.1111 -> 0.1333`); blind held-out raw `1/10 -> 2/10` R@5 (`MRR@5 0.0333 -> 0.0700`). See [docs/MCP-RETRIEVAL-EVALUATION.md](docs/MCP-RETRIEVAL-EVALUATION.md).
 
 ## Prioritized Next Actions
 
