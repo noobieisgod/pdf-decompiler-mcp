@@ -5,6 +5,8 @@ import test from 'node:test';
 import { loadConfig } from '../src/config/runtime.mjs';
 import { extractPageContent } from '../src/extract/document.mjs';
 import { anchorLinkAnnotations } from '../src/extract/links.mjs';
+import { detectTables } from '../src/extract/tables.mjs';
+import { buildTextBlocks } from '../src/extract/text.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { FigureElementSchema, LinkElementSchema, ParserErrorCodeSchema } from '../src/server/schemas.mjs';
 import { buildBandedTablePdf, buildCjkPdf, buildRightAlignedTablePdf, buildSyntheticPdf, buildVectorChartPdf } from './fixtures/generate-fixtures.mjs';
@@ -272,9 +274,9 @@ test('independently positioned columns retain column-major deterministic order',
 test('native numeric columns follow their aligned edges and retain detached headers', async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'off' });
     const source = path.join(root, 'power-reserves.pdf');
-    const expected = [['Territory', 'Allocation', 'Available', 'Balance'],
+    const expected = [['', 'Allocation', 'Available', 'Balance'],
         ['South', '18,763,272.5', '13.25', '-76.5%'], ['East', '831.2', '4,370,894.25', '16.3%'],
-        ['North', '16,772.8', '837.6', '-1.4%'], ['West', '4.7', '2,217.72', '0.1%']];
+        ['North', '16,772.8', '837.6', '-1.4%'], ['West', '4.7', '2,217.72', 'N/A']];
     await fs.writeFile(source, buildRightAlignedTablePdf(expected));
     const manager = await new DocumentManager(config).init();
     t.after(() => manager.close());
@@ -282,10 +284,34 @@ test('native numeric columns follow their aligned edges and retain detached head
     const { elements } = await manager.getPages({ ...opened, mode: 'text' });
     const [table] = elements.filter(element => element.type === 'table');
     assert.deepEqual(table.rows, expected);
-    assert.ok(table.cells.every(cell => cell.bbox?.width > 0));
+    assert.equal(table.cells[0].bbox, null);
+    assert.ok(table.cells.slice(1).every(cell => cell.bbox?.width > 0));
     assert.ok(table.readingOrder < elements.find(element => element.text?.includes('auditor')).readingOrder);
     const [hit] = (await manager.search({ ...opened, query: '18,763,272.5', strategy: 'phrase' })).results;
     assert.deepEqual(hit.citation.bbox, table.cells.find(cell => cell.text === expected[1][1]).bbox);
+});
+
+test('native contents leaders and two-column prose keep their text and order', () => {
+    const viewport = { width: 600, height: 800 };
+    const span = (str, x, yTop) => ({ str, x, yTop, w: str.length * 4, h: 10, bbox: { x, y: yTop, width: str.length * 4, height: 10 } });
+    const contents = [
+        span('System setup', 60, 60), span('.........................', 200, 60), span('7', 480, 60),
+        span('Calibration steps ................................', 60, 80), span('13', 480, 80),
+        span('Maintenance schedule .............................', 60, 100), span('25', 480, 100),
+    ];
+    assert.equal(detectTables(contents, viewport).tables.length, 0);
+    const prose = [
+        span('The shelter holds 24 emergency cots.', 48, 90), span('Check the building before 18 hours.', 330, 90),
+        span('The new entry code is 500.', 48, 114), span('Report any missing furniture to staff.', 330, 114),
+        span('Store all blankets on shelves.', 48, 138), span('The evening shift begins at 16 hours.', 330, 138),
+        span('Only staff may lock the rear door.', 330, 162),
+        span('Packet revision for the emergency exercise.', 48, 298),
+    ];
+    const detected = detectTables(prose, viewport);
+    assert.equal(detected.tables.length, 0);
+    const { blocks } = buildTextBlocks(detected.nonTableItems, viewport);
+    assert.match(blocks.at(-1).text, /emergency exercise/);
+    assert.deepEqual(blocks.flatMap(block => block.spans).map(item => item.str).sort(), prose.map(item => item.str).sort());
 });
 
 test('banded native tables preserve grouped headers, signed cells and external notes', async t => {

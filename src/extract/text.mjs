@@ -185,7 +185,8 @@ function orderBlocks(blocks, viewport, regionX = 0, allowSectionBands = true, al
         if (index < MIN_COLUMN_GUTTER_LINE_COUNT) continue;
         const previous = column[index - 1].bbox;
         const previousBottom = previous.y + previous.height;
-        if (Math.abs(previousBottom - bottom) <= 18 && column[index].bbox.y - previousBottom >= 36) {
+        const gap = column[index].bbox.y - previousBottom;
+        if (gap >= 36 && (Math.abs(previousBottom - bottom) <= 18 || gap >= 72)) {
             after.push(...column.splice(index));
         }
     }

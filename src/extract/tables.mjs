@@ -266,17 +266,24 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
         const grid = mappedRows.map(row => row.cells);
         const populated = grid.flat().map(value => value.trim()).filter(Boolean);
         const numericRatio = populated.filter(value => /(?:^|\s)[+-]?(?:\d+[.,]?\d*|\d*\.\d+)%?(?:\s|$)/.test(value)).length / Math.max(1, populated.length);
+        const sideBySideProse = tableAnchors.length === 2 && [0, 1].every(column => grid.filter(row => {
+            const text = row[column].trim();
+            return /[.!?。！？]["'”’)]?$/u.test(text) && text.split(/\s+/).length >= 4;
+        }).length >= 2) && populated.filter(value => NATIVE_NUMBER.test(value) && /\p{Nd}/u.test(value)).length < populated.length * 0.2;
         const alignedRowRatio = mappedRows.filter(row => row.filledColumns.size >= 2).length / Math.max(1, mappedRows.length);
         const tocRowRatio = grid.filter(row => {
             const joined = row.join(' ').replace(/\s+/g, ' ').trim();
-            return /^\d+(?:\.\d+)+\b/.test(joined) && /(?:^|\s)\d{2,3}\s*$/.test(joined);
+            if (/^\d+(?:\.\d+)+\b/.test(joined) && /(?:^|\s)\d{2,3}\s*$/.test(joined)) return true;
+            const cells = row.map(value => value.trim()).filter(Boolean);
+            const label = cells.slice(0, -1).join(' ');
+            return cells.length <= 3 && /^\d{1,4}$/.test(cells.at(-1)) && /\p{L}/u.test(label) && /(?:\.\s*){4}$/.test(label);
         }).length / Math.max(1, grid.length);
         const tocCellRatio = populated.filter(value => /\b\d+(?:\.\d+)+\b/.test(value)).length / Math.max(1, populated.length);
         const bulletRowRatio = grid.filter(row => /^[\s●•\u0007*-]/.test(row.find(value => value.trim()) || '')).length / Math.max(1, grid.length);
         const tableBox = unionBBoxes(tableRows.flatMap(row => row.items).map(item => item.bbox).filter(Boolean), viewport?.width, viewport?.height);
         const crossesSpread = viewport?.width > viewport?.height * 1.25 && tableBox
             && tableBox.x < viewport.width / 2 && tableBox.x + tableBox.width > viewport.width / 2;
-        if (alignedRowRatio < TABLE_MIN_COV || (tableAnchors.length === 2 && numericRatio < 0.2) || tocRowRatio >= 0.5 || tocCellRatio >= 0.5 || bulletRowRatio >= 0.5 || crossesSpread) {
+        if (alignedRowRatio < TABLE_MIN_COV || (tableAnchors.length === 2 && numericRatio < 0.2) || sideBySideProse || tocRowRatio >= 0.5 || tocCellRatio >= 0.5 || bulletRowRatio >= 0.5 || crossesSpread) {
             nonTableItems.push(...tableRows.flatMap(row => row.items));
             rowIndex = nextIndex;
             continue;
@@ -297,26 +304,39 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
 }
 
 const NATIVE_NUMBER = /^(?:[+−-]?[(]?\p{Sc}?(?:\p{Nd}+(?:[.,]\p{Nd}+)*|[.,]\p{Nd}+)(?:[%‰]|[)])?|[—–-])$/u;
+const MISSING_VALUE = /^N(?:[/.]?A|[/.]?M)\.?$/i;
 const RIGHT_EDGE_TOLERANCE = 3;
 
 function readRightAlignedTable(rows, start, viewport) {
     const header = rows[start].items;
     const first = rows[start + 1];
-    if (header.length < 3 || !first || first.items.length !== header.length || !header.some(item => /\p{L}/u.test(item.str))) return null;
+    if (!first || first.items.length < 3 || !header.some(item => /\p{L}/u.test(item.str))) return null;
     const body = first.items;
     const right = item => item.x + item.w;
-    if (Math.abs(header[0].x - body[0].x) > RIGHT_EDGE_TOLERANCE) return null;
-    if (header.slice(1).some((item, index) => item.x <= right(body[index]) || item.x > right(body[index + 1]) + RIGHT_EDGE_TOLERANCE)) return null;
+    const blankLabelHeader = header.length === body.length - 1;
+    if (!blankLabelHeader && (body.length !== header.length || Math.abs(header[0].x - body[0].x) > RIGHT_EDGE_TOLERANCE)) return null;
+    const valueHeadings = blankLabelHeader ? header : header.slice(1);
+    if (valueHeadings.some((item, index) => item.x <= right(body[index]) || item.x > right(body[index + 1]) + RIGHT_EDGE_TOLERANCE)) return null;
     const headerGap = first.yTop - rows[start].yTop;
     if (headerGap < 5 || headerGap > 55) return null;
-    const grid = [rows[start]];
+    const grid = [blankLabelHeader ? { ...rows[start], items: [{ str: '', bbox: null }, ...header] } : rows[start]];
     let end = start + 1;
     for (; end < rows.length; end++) {
         const row = rows[end];
         const gap = row.yTop - rows[end - 1].yTop;
+        const previous = grid.at(-1);
+        const label = previous.items[0];
+        const fragment = row.items[0];
+        if (grid.length > 1 && row.items.length === 1 && gap > 0 && gap < headerGap * 0.85
+            && /^\p{Ll}/u.test(fragment.str) && !/[.!?。！？]$/u.test(label.str) && Math.abs(fragment.x - label.x) <= 12
+            && right(fragment) < body[1].x) {
+            const merged = { ...label, str: `${label.str} ${fragment.str}`, bbox: unionBBoxes([label.bbox, fragment.bbox]) };
+            grid[grid.length - 1] = { ...previous, items: [merged, ...previous.items.slice(1)], yBottom: row.yBottom };
+            continue;
+        }
         if (gap < headerGap * 0.55 || gap > headerGap * 1.6 || row.items.length !== body.length) break;
         if (!/\p{L}/u.test(row.items[0].str) || Math.abs(body[0].x - row.items[0].x) > RIGHT_EDGE_TOLERANCE) break;
-        if (row.items.slice(1).some((item, index) => !NATIVE_NUMBER.test(item.str) || Math.abs(right(item) - right(body[index + 1])) > RIGHT_EDGE_TOLERANCE
+        if (row.items.slice(1).some((item, index) => !(NATIVE_NUMBER.test(item.str) || MISSING_VALUE.test(item.str)) || Math.abs(right(item) - right(body[index + 1])) > RIGHT_EDGE_TOLERANCE
             || item.x - right(row.items[index]) < 7)) break;
         grid.push(row);
     }
