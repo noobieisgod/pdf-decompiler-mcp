@@ -597,7 +597,7 @@
                 },
                 "extractionRevision": {
                   "type": "number",
-                  "const": 30
+                  "const": 31
                 },
                 "documentId": {
                   "type": "string",

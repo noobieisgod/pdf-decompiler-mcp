@@ -20,6 +20,8 @@ Run `npm run evaluation:verify` to validate the committed samples. Download the 
 
 ## Public document-parsing benchmarks
 
+For the complete Windows baseline and initial failure analysis, see [Official extraction baseline](EXTRACTION-BASELINE.md).
+
 The public exporter uses Decompiler's isolated parser and text-mode Markdown with full tables, the 32,000 estimated-token request budget, and all continuations. It removes the generated page anchors and element-ID comments. It uses no persistent cache or benchmark annotations. Record the candidate and exporter commit hashes separately when they differ. For comparative runs, keep engine settings and exporter behavior fixed and inspect benchmark labels only after predictions are complete.
 
 ### olmOCR-Bench

@@ -340,6 +340,22 @@ test('inline style fragments do not create columns in side-by-side prose', () =>
     assert.ok(blocks.every(block => block.bbox?.width > 0));
 });
 
+test('native table inference preserves spans outside the final column anchors', () => {
+    const viewport = { width: 600, height: 800 };
+    const items = ['surveyor', 'inspector', 'supervisor', 'operator', 'reviewer', 'coordinator'].flatMap((label, row) => {
+        const yTop = 60 + row * 16;
+        return [[`Entry ${row + 1}`, 36], ['17', 158], [label, 300 + 22 * row]].map(([str, x]) => ({
+            str, x, yTop, w: 26, h: 10, bbox: { x, y: yTop, width: 26, height: 10 },
+        }));
+    });
+    const { tables, nonTableItems } = detectTables(items, viewport);
+    assert.equal(tables.length, 1);
+    const surviving = [...tables.flatMap(table => table.rows.flat()), ...nonTableItems.map(item => item.str)].filter(Boolean);
+    assert.deepEqual(surviving.sort(), items.map(item => item.str).sort());
+    assert.equal(nonTableItems[0], items[2]);
+    assert.equal(nonTableItems[1], items[5]);
+});
+
 test('banded native tables preserve grouped headers, signed cells and external notes', async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'off' });
     const source = path.join(root, 'transport.pdf');

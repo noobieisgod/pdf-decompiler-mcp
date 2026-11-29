@@ -29,6 +29,7 @@ function mapRowToAnchors(row, anchors, tolerance = COL_X_TOLERANCE * 8) {
     const cells = new Array(anchors.length).fill('');
     const filledColumns = new Set();
     const cellItems = Array.from({ length: anchors.length }, () => []);
+    let unassigned;
     for (const item of row) {
         let bestIndex = -1;
         let bestDelta = Infinity;
@@ -40,6 +41,7 @@ function mapRowToAnchors(row, anchors, tolerance = COL_X_TOLERANCE * 8) {
             }
         }
         if (bestIndex === -1 || bestDelta > tolerance) {
+            (unassigned ??= []).push(item);
             continue;
         }
         filledColumns.add(bestIndex);
@@ -51,6 +53,7 @@ function mapRowToAnchors(row, anchors, tolerance = COL_X_TOLERANCE * 8) {
         coverage: filledColumns.size / Math.max(anchors.length, 1),
         cells,
         cellItems,
+        unassigned,
     };
 }
 
@@ -326,6 +329,9 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
         const yTop = Math.min(...tableRows.map(row => row.yTop));
         const yBottom = Math.max(...tableRows.map(row => row.yBottom));
         tables.push({ rows: grid, cells, bbox: unionBBoxes(cells.flat().map(cell => cell.bbox)), yTop, yBottom });
+        for (const row of mappedRows) {
+            if (row.unassigned) nonTableItems.push(...row.unassigned);
+        }
         rowIndex = nextIndex;
     }
     return {
