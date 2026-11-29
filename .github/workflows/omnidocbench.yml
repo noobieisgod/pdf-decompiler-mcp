@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
-      BENCH_DIR: ${{ runner.temp }}/omnidocbench
       DATASET: ${{ inputs.dataset }}
       CANDIDATE: ${{ inputs.candidate }}
       DATASET_REVISION: aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec
@@ -33,6 +32,7 @@ jobs:
       HF_HUB_DISABLE_PROGRESS_BARS: '1'
       OMP_THREAD_LIMIT: '1'
     steps:
+      - run: echo "BENCH_DIR=$RUNNER_TEMP/omnidocbench" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
