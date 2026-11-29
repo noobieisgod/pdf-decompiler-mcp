@@ -34,4 +34,20 @@ The recognition comparison uses Tesseract's raw first pass before its page gate 
 
 The packaged model notice assigns Apache-2.0 to the exact ONNX weights and lists the detector, recognizer and classifier SHA-256s. The experiment verified those hashes against the installed assets. Together the three ONNX files occupy 31,749,509 bytes, excluding runtime and dependencies. The recognizer dictionary SHA-256 was `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d`. Any eventual distribution needs a separate dependency and model attribution audit. [Model license and attested hashes](https://github.com/RapidAI/RapidOCR/blob/bd941dae09da793e76c6ba15c7aaf40f8424232a/python/MODEL_LICENSES.md)
 
-The next architecture experiment should consume bounded recognizer results through Decompiler's own geometry, reading-order, and citation pipeline. Compare an optional recognition path on identical pages, including memory-limit handling, before changing defaults. The isolated parser limits and production extraction remain in place.
+## Search and citation replay
+
+Seven held-out PDFs were re-extracted with the production isolated worker at `60f92a97193cd6f755be6f2a0038d1edb90661fd`. Four produced neither text blocks nor tables. Two stable controls and a newspaper already produced blocks, so those pages stayed in the baseline arm for every comparison. The newspaper was empty in the archived official run. The replay uses its current extraction result.
+
+On the four empty pages, archived PP-OCRv6 lines were replayed after verifying each input PDF's hash and its page dimensions. The experiment compared retaining individual lines with passing them through Decompiler's `buildTextBlocks`. Both variants went through the same canonical builder and MCP search handler in a process-local generation. Original figures and visual fallback warnings stayed available. The test exercises retrieval after recognition. An integrated recognizer launch and its resource limits still need validation.
+
+The query list was frozen from annotations before replay. Its SHA-256 is `ac5d1d9ef8f877e61f598084d4c4dcaad9ab91619defe2aae12581e7360c12b3`. Each search had a 2,000-estimated-token and 12,000-byte budget. A hit required the phrase or exact normalized number in the snippet of a top-three result. Spatial support required at least 30% of the cited box to overlap the labeled region.
+
+| Arm | Exact phrases in snippets | Phrases with spatial support | Numbers with exact value and spatial support |
+| --- | ---: | ---: | ---: |
+| Production extraction | 6/20 | 4/20 | 0/4 |
+| PP-OCRv6 line replay | 14/20 | 12/20 | 0/4 |
+| PP-OCRv6 with Decompiler layout | 17/20 | 15/20 | 0/4 |
+
+All arms returned zero hits on the seven absent queries. Each kept uncertainty warnings on the four empty-source pages. Returned candidate citations used the correct document, generation, and page IDs and stayed inside the page. One source crop was rendered through MCP and fetched as a resource. Its SHA-256 matched. A separate lookup hit a full prose element that exceeded the 2,000-token evidence budget, so snippet retrieval and full element retrieval need separate checks.
+
+This supports a selective recognition path for phrase retrieval. Numeric evidence and large-block retrieval remain open. The next integrated comparison needs bounded recognizer startup and inference, retained line geometry, and an explicit rule for keeping uncertain numbers separate from verified values. Performance profiling remains paused.
