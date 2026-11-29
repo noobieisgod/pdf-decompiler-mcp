@@ -11,14 +11,14 @@ import { buildPageProfile, classifyRegionKind, decidePageRouting, getTargetImage
 import { detectTables, extractStructTables, normalizeTableRows } from './tables.mjs';
 import { buildTextBlocks, findCaptionForImage, normalizeLooseText } from './text.mjs';
 import { findFractionRegions, findVectorRegions, MAX_VECTOR_REGIONS } from './vector-regions.mjs';
-import { recoverVectorTable } from './vector-table.mjs';
+import { extractVectorTables, recoverVectorTable } from './vector-table.mjs';
 
 const MIN_OCR_RESOLUTION_RETRY_SCALE = 1.25;
 
 function buildRuntimeRenderNotice(kind) {
     return `(${kind} unavailable in the current runtime)`;
 }
-export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, readTableEvidence, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
+export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, readTableEvidence, withPageVectors, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
     const {
         allowImageRendering = true,
         allowOcr = true,
@@ -286,9 +286,33 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             const equationItems = new Set(bodyItems.filter(({ bbox }) => bbox && fractions.some(box =>
                 bbox.x >= box.x && bbox.x + bbox.width <= box.x + box.width && bbox.y >= box.y && bbox.y + bbox.height <= box.y + box.height)));
             const tableItems = equationItems.size ? bodyItems.filter(item => !equationItems.has(item)) : bodyItems;
-            const detected = detectTables(tableItems, viewport);
-            ({ tables, nonTableItems, spreadBoundary } = visualInspection.mayHaveRowBands
-                ? recoverVectorTable(tableItems, viewport, detected, readTableEvidence) : detected);
+            const banded = visualInspection.mayHaveRowBands
+                ? recoverVectorTable(tableItems, viewport, { tables: [], nonTableItems: tableItems }, readTableEvidence)
+                : { tables: [], nonTableItems: tableItems };
+            const shouldReadVectors = Boolean(withPageVectors)
+                && (visualInspection.visualSignals.vectorPaintCount > 0 || visualInspection.visualSignals.uncertain);
+            let vectorResult = null;
+            if (shouldReadVectors && banded.nonTableItems.length >= 4) {
+                try {
+                    vectorResult = withPageVectors((vectors, readWords) =>
+                        extractVectorTables(vectors, banded.nonTableItems, viewport, readWords));
+                } catch {
+                    vectorResult = null;
+                }
+            }
+            const remainingForBorderless = vectorResult ? vectorResult.nonTableItems : banded.nonTableItems;
+            const detected = detectTables(remainingForBorderless, viewport);
+            tables = [...banded.tables, ...(vectorResult?.tables ?? []), ...detected.tables]
+                .sort((a, b) => a.yTop - b.yTop || (a.bbox?.x ?? 0) - (b.bbox?.x ?? 0));
+            nonTableItems = detected.nonTableItems;
+            spreadBoundary = detected.spreadBoundary ?? null;
+            if (!spreadBoundary && viewport.width > viewport.height * 1.25 && tables.length >= 2) {
+                const middle = viewport.width / 2;
+                const leftTables = tables.some(table => table.bbox && table.bbox.x + table.bbox.width <= middle + 2);
+                const rightTables = tables.some(table => table.bbox && table.bbox.x >= middle - 2);
+                const crosses = tables.some(table => table.bbox && table.bbox.x < middle - 2 && table.bbox.x + table.bbox.width > middle + 2);
+                if (leftTables && rightTables && !crosses) spreadBoundary = middle;
+            }
             if (equationItems.size) {
                 const remaining = new Set(nonTableItems);
                 nonTableItems = bodyItems.filter(item => equationItems.has(item) || remaining.has(item));

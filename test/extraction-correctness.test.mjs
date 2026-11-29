@@ -7,6 +7,7 @@ import { extractPageContent } from '../src/extract/document.mjs';
 import { anchorLinkAnnotations } from '../src/extract/links.mjs';
 import { detectTables } from '../src/extract/tables.mjs';
 import { buildTextBlocks } from '../src/extract/text.mjs';
+import { extractVectorTables } from '../src/extract/vector-table.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { FigureElementSchema, LinkElementSchema, ParserErrorCodeSchema } from '../src/server/schemas.mjs';
 import { buildBandedTablePdf, buildCjkPdf, buildRightAlignedTablePdf, buildSyntheticPdf, buildVectorChartPdf } from './fixtures/generate-fixtures.mjs';
@@ -462,4 +463,102 @@ test('mid-page spanning banners partition upper and lower columns and drop caps 
     }
     assert.ok(!joined.includes('3Lower left'), 'Giant numeral must not swallow adjacent body lines');
     assert.equal(blocks.reduce((sum, block) => sum + block.spans.length, 0), items.length);
+});
+
+test('vector lattice table reconstructs merged spans, splits packed cells with word conservation, and prunes empty gutters', () => {
+    const viewport = { width: 600, height: 800 };
+    const span = (str, x, yTop, w, h = 10) => ({ str, x, yTop, w, h, bbox: { x, y: yTop, width: w, height: h } });
+    // Grid: x = [50, 170, 290, 310 (empty padding col), 430], y = [100, 125, 150, 175]
+    // Top row merges cols 1..3 (missing v-lines at x=290 and x=310 on y=[100,125])
+    // Left col merges rows 1..2 (missing h-line at y=150 on x=[50,170])
+    const vectors = [
+        // Horizontal lines
+        [50, 100, 430, 100.5, true, false],
+        [50, 125, 430, 125.5, true, false],
+        [170, 150, 430, 150.5, true, false], // missing between x=50..170 -> rowSpan=2
+        [50, 175, 430, 175.5, true, false],
+        // Vertical lines
+        [50, 100, 50.5, 175, true, false],
+        [170, 100, 170.5, 175, true, false],
+        [290, 125, 290.5, 175, true, false], // starts at y=125 -> top row columnSpan across cols 1..3
+        [310, 125, 310.5, 175, true, false], // empty padding column between 290 and 310
+        [430, 100, 430.5, 175, true, false],
+    ];
+    const items = [
+        span('Metric', 60, 108, 40),
+        span('FY 2025 Totals', 210, 108, 95),
+        span('Revenue', 60, 144, 45),
+        // Packed single span crossing vertical rules x=290 and x=310!
+        span('$120,500 $135,750', 185, 133, 210),
+        span('$98,200', 185, 158, 45),
+        span('$112,400', 330, 158, 50),
+        span('Footnotes outside table.', 50, 210, 120),
+    ];
+    const readWords = () => [
+        { text: '$120,500', box: [185, 133, 235, 143] },
+        { text: '$135,750', box: [330, 133, 385, 143] },
+    ];
+    const res = extractVectorTables(vectors, items, viewport, readWords);
+    assert.equal(res.tables.length, 1);
+    const [table] = res.tables;
+    assert.deepEqual(table.rows, [
+        ['Metric', 'FY 2025 Totals', ''],
+        ['Revenue', '$120,500', '$135,750'],
+        ['', '$98,200', '$112,400'],
+    ]);
+    // Empty padding column pruned, so super-header spans the 2 remaining numeric columns
+    assert.equal(table.cells[0][1].columnSpan, 2);
+    assert.equal(table.cells[1][0].rowSpan, 2);
+    assert.equal(res.nonTableItems.length, 1);
+    assert.equal(res.nonTableItems[0].str, 'Footnotes outside table.');
+});
+
+test('booktabs horizontal rules reconstruct tables with spanning headers and reject newspaper prose grids', () => {
+    const viewport = { width: 600, height: 800 };
+    const span = (str, x, yTop, w, h = 10) => ({ str, x, yTop, w, h, bbox: { x, y: yTop, width: w, height: h } });
+    // Booktabs table with leading caption band separated by a rule, spanning super-header, and 3 body rows
+    const booktabsVectors = [
+        [60, 70, 520, 70.5, true, false],   // header rule above caption
+        [60, 100, 520, 100.5, true, false], // toprule
+        [60, 140, 520, 140.5, true, false], // midrule
+        [60, 200, 520, 200.5, true, false], // bottomrule
+    ];
+    const booktabsItems = [
+        span('Table 1. Quarterly accuracy benchmark', 60, 80, 210),
+        span('Evaluation Split', 245, 106, 175), // spans cols 1 and 2
+        span('Model', 65, 122, 40), span('Dev (%)', 235, 122, 45), span('Held-Out (%)', 385, 122, 70),
+        span('Baseline', 65, 148, 50), span('34.5', 245, 148, 25), span('39.4', 405, 148, 25),
+        span('Lattice', 65, 164, 45), span('58.0', 245, 164, 25), span('48.1', 405, 164, 25),
+        span('Full Vector', 65, 180, 60), span('65.5', 245, 180, 25), span('52.9', 405, 180, 25),
+    ];
+    const res = extractVectorTables(booktabsVectors, booktabsItems, viewport);
+    assert.equal(res.tables.length, 1);
+    const [table] = res.tables;
+    assert.equal(table.headerRows, 2);
+    assert.equal(table.cells[0][1].columnSpan, 2);
+    assert.deepEqual(table.rows, [
+        ['', 'Evaluation Split', ''],
+        ['Model', 'Dev (%)', 'Held-Out (%)'],
+        ['Baseline', '34.5', '39.4'],
+        ['Lattice', '58.0', '48.1'],
+        ['Full Vector', '65.5', '52.9'],
+    ]);
+    // Leading caption band stays outside table
+    assert.equal(res.nonTableItems.length, 1);
+    assert.match(res.nonTableItems[0].str, /Table 1\./);
+
+    // Negative control: 2-column wrapped newspaper prose between horizontal rules must be rejected
+    const newsVectors = [
+        [50, 100, 520, 100.5, true, false],
+        [50, 220, 520, 220.5, true, false],
+    ];
+    const newsItems = [
+        span('The film is a character-driven', 55, 112, 180), span('Opens with monster mayhem', 300, 112, 180),
+        span('drama, but also one that is', 55, 126, 175), span('before turning into a funny satire', 300, 126, 185),
+        span('sending a message about social', 55, 140, 180), span('of genre film-making and then a', 300, 140, 185),
+        span('mores and their malleability.', 55, 154, 175), span('charming family comedy-drama.', 300, 154, 180),
+    ];
+    const newsRes = extractVectorTables(newsVectors, newsItems, viewport);
+    assert.equal(newsRes.tables.length, 0);
+    assert.equal(newsRes.nonTableItems.length, newsItems.length);
 });

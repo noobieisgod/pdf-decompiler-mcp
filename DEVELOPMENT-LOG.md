@@ -51,3 +51,35 @@ Chronological record of substantive autonomous engineering sessions across agent
   - Native table recall on booktabs/horizontal-ruled tables (`tables` 39.4% held-out) and OmniDocBench scanned table matching (428/485 unmatched) remain major open gaps.
   - Full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench re-runs deferred until Priority C or Priority A lands.
 - **Recommended next action:** Investigate Priority C (ruled/booktabs native table recovery + OmniDocBench unmatched table root-cause audit) or stage pinned RapidOCR/PP-OCRv6 weights for Priority A expanded multi-document OCR evaluation with latency and peak-RAM profiling.
+
+---
+
+## 2026-11-30 00:38 +08:00 — Priority C Generalized Vector Lattice & Booktabs Table Engine
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon, High)
+- **Starting commit:** `af43721` (`Regenerate schemas for extraction revision 32`, Windows CI `46282811993` green)
+- **Objective:** Audit native `tables` misses on DEV olmOCR-Bench and OmniDocBench, prototype and validate a generalized two-tier vector table reconstruction engine (ruled lattices + horizontal-ruled booktabs) on frozen DEV and blind held-out splits, and integrate it cleanly into production without regressing banded financial tables, negative controls, or performance.
+- **Files changed:**
+  - Production code: `src/backend/mupdf-page-data.mjs` (`withMupdfPageVectors`), `src/backend/hybrid-document-backend.mjs`, `src/extract/vector-lattice-tables.mjs` (new), `src/extract/vector-table.mjs`, `src/extract/page-processor.mjs`, `src/model/canonical.mjs` (`EXTRACTION_REVISION = 33`).
+  - Schemas: `schemas/pdf_document_info.output.schema.json`, `schemas/result-envelope.schema.json` (regenerated via `npm run schemas:generate`).
+  - Tests: `test/extraction-correctness.test.mjs` (added 2 unit test suites covering lattice spans, packed-span word splitting, empty-gutter pruning, booktabs headers, and newspaper prose-grid negative controls).
+  - Docs & shared infra: `docs/TABLE-EXPERIMENTS.md` (new), `docs/ARCHITECTURE.md`, `HANDOFF.md`, `DEVELOPMENT-LOG.md`.
+- **Experiments and verified results:**
+  - Audited 20 DEV `tables` PDFs via MuPDF `toStructuredText('vectors')`: 15/18 native-text table pages had explicit vector rules (7 full H+V lattices, 8 horizontal-ruled/booktabs), only 3 purely borderless. Audited OmniDocBench archived baseline: 608/665 ground-truth table segments had `has_pred=False`.
+  - Prototype (`artifacts/layout-eval-v1/experimental-vector-tables.mjs` v3) + one-shot blind held-out validation (`replay_vector_tables.mjs`, 2.56s for 90 PDFs): DEV `tables` `34.5% -> 65.5%` (72/110), blind held-out `tables` `39.4% -> 52.9%` (55/104).
+  - **Verified end-to-end production evaluation (`run_eval.mjs`, full `DocumentManager` -> isolated worker -> `getPages` Markdown, official olmOCR evaluator `f7cfe4c2`):**
+    - DEV (90 PDFs, 447 tests): `tables` `34.5% -> 64.5%` (71/110, +30.0 pp vs rev 32; +33.6 pp vs `4d342e4`), `multi_column` `70.5%`, `long_tiny_text` `53.9%`, `headers_footers` `51.7%`; Micro `53.2% -> 60.4%` (270/447); Macro `52.9% -> 60.2%`.
+    - Blind held-out (90 unseen PDFs, 421 tests): `tables` `39.4% -> 52.9%` (55/104, +13.5 pp vs rev 32; +14.4 pp vs `4d342e4`), `multi_column` `57.1%`, `long_tiny_text` `47.2% -> 49.6%` (+2.4 pp), `headers_footers` `31.2%`; Micro `46.1% -> 49.9%` (210/421, +22.6 pp vs `4d342e4`); Macro `44.0% -> 47.7%`.
+- **Validation performed:**
+  - `npm run schemas:generate`
+  - `npm test` (111 pass, 0 fail, 15 skipped — all existing + new vector table tests green)
+  - `npm run test:local-pdfs` & `node scripts/test-local-pdfs.mjs corrective` (`Heavy Test One.pdf` 94pp in 9.7s, `Medium Test One.pdf` 16pp, `Medium Test Two.pdf` 30pp, all corrective assertions green)
+  - `npm run check`, `npm run docs:check`, `npm run fixtures:verify`, `npm run evaluation:verify`, `npm run license:check`.
+- **Rejected approaches / bugs caught during DEV iteration:**
+  - Running `extractVectorTables` ahead of `recoverVectorTable` (`readBands`) on shaded-band financial tables: avoided by preserving `readBands` first when `mayHaveRowBands` is true.
+  - Overlapping `±1.5 pt` cell span assignment: caused duplicate text in neighboring cells; replaced by exclusive centroid/nearest-cell assignment + lazy exact-NFC MuPDF word splitting for packed multi-column spans.
+  - Unrestricted digit regex in `looksLikeProseGrid`: misclassified 500-char newspaper articles mentioning years (`2018`) or amounts (`£4.2bn`) as numeric data cells; fixed by restricting `isNumericCell` to `<= 32` chars and adding article-length (`>= 180` chars) and wrapped-prose continuation guards.
+- **Remaining blockers / open items:**
+  - Scanned/raster tables (especially OmniDocBench's 608/665 missing table predictions and 456/1,651 empty pages) are still gated by OCR quality and `ocr-tables.mjs`.
+  - RapidOCR / PP-OCRv6 Small ONNX weights are not yet staged locally for expanded Priority A evaluation.
+- **Recommended next action:** Investigate Priority A (audit OmniDocBench empty pages & unmatched tables + stage pinned RapidOCR/PP-OCRv6 Small in an isolated local venv for expanded multi-document OCR evaluation) and Priority D (unbiased expanded FinanceBench MCP retrieval benchmark measuring revision 33 impact vs `jztan/pdf-mcp`).

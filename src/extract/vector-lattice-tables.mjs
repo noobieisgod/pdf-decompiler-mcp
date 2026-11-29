@@ -1,0 +1,904 @@
+// Generalized vector table reconstruction for native PDF pages:
+// - Tier 1 (Lattice): Ruled horizontal + vertical grids and tiled cell rectangles,
+//   with missing-edge span detection (rowSpan / columnSpan), tall body-band subdivision,
+//   exclusive cell assignment, lazy MuPDF word splitting for packed multi-column spans
+//   (verified by exact NFC character conservation), and empty padding-column pruning.
+// - Tier 2 (Booktabs / Horizontal-Ruled): Aligned horizontal rule stacks with caption/gap
+//   splitting, body X-projection whitespace gutters + segmented-rule breakpoints,
+//   multi-line header collapsing (preserving spanning super-headers), and multi-column
+//   body-band subdivision.
+
+import { normalizeBBox, unionBBoxes } from '../model/geometry.mjs';
+
+const LINE_MAX_THICKNESS = 3.0;
+const SNAP_TOL = 2.5;
+const COL_MERGE_GAP = 3.0;
+
+function medianValue(values, fallback) {
+    const clean = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+    return clean.length ? clean[Math.floor(clean.length / 2)] : fallback;
+}
+
+function geometryJoinItems(lineItems) {
+    let out = '';
+    let prev = null;
+    for (const item of lineItems) {
+        const text = item.str;
+        if (!text || !text.trim()) continue;
+        if (prev) {
+            const prevRight = prev.x + (prev.w || prev.bbox?.width || 0);
+            const gap = item.x - prevRight;
+            const localH = Math.min(prev.h || 10, item.h || 10) || 10;
+            const prevEndsSpace = /\s$/.test(prev.str);
+            const currStartsSpace = /^\s/.test(text);
+            const currStartsTightPunct = /^[,.;:!?)}\]]/.test(text.trim());
+            const prevEndsTightOpen = /[({\[]$/.test(prev.str.trim());
+            const needSpace = prevEndsSpace || currStartsSpace
+                || (gap > Math.max(0.8, localH * (currStartsTightPunct || prevEndsTightOpen ? 0.28 : 0.12)));
+            if (needSpace && !out.endsWith(' ')) out += ' ';
+        }
+        out += text.trim();
+        prev = item;
+    }
+    return out.replace(/\s+/g, ' ').trim();
+}
+
+function formatCellText(items, medH) {
+    const valid = items.filter(i => i.str && i.str.trim());
+    if (!valid.length) return '';
+    const yTol = Math.max(2, Math.min(medH * 0.45, 10));
+    const sorted = [...valid].sort((a, b) => {
+        const dy = a.yTop - b.yTop;
+        return Math.abs(dy) > yTol ? dy : a.x - b.x;
+    });
+    const lines = [];
+    let cur = [];
+    let curY = sorted[0].yTop;
+    for (const item of sorted) {
+        if (cur.length && Math.abs(item.yTop - curY) > yTol) {
+            lines.push(cur.sort((a, b) => a.x - b.x));
+            cur = [];
+        }
+        cur.push(item);
+        if (cur.length === 1) curY = item.yTop;
+    }
+    if (cur.length) lines.push(cur.sort((a, b) => a.x - b.x));
+    return lines.map(geometryJoinItems).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function clusterCoords(values, tol = SNAP_TOL) {
+    if (!values.length) return [];
+    const sorted = [...values].sort((a, b) => a - b);
+    const clusters = [[sorted[0]]];
+    for (let i = 1; i < sorted.length; i += 1) {
+        const last = clusters.at(-1);
+        const avg = last.reduce((s, v) => s + v, 0) / last.length;
+        if (sorted[i] - avg <= tol) last.push(sorted[i]);
+        else clusters.push([sorted[i]]);
+    }
+    return clusters.map(c => c.reduce((s, v) => s + v, 0) / c.length);
+}
+
+function mergeCollinear(segments, mergeGap = COL_MERGE_GAP) {
+    if (!segments.length) return [];
+    const sorted = [...segments].sort((a, b) => a.coord - b.coord || a.start - b.start);
+    const groups = [];
+    for (const seg of sorted) {
+        let group = null;
+        for (let i = groups.length - 1; i >= 0; i -= 1) {
+            if (Math.abs(groups[i].coord - seg.coord) <= SNAP_TOL) {
+                group = groups[i];
+                break;
+            }
+            if (seg.coord - groups[i].coord > SNAP_TOL) break;
+        }
+        if (group) {
+            group.items.push(seg);
+            group.coord = group.items.reduce((s, x) => s + x.coord, 0) / group.items.length;
+        } else {
+            groups.push({ coord: seg.coord, items: [seg] });
+        }
+    }
+    const merged = [];
+    for (const g of groups) {
+        const byStart = g.items.sort((a, b) => a.start - b.start || a.end - b.end);
+        let cur = { coord: g.coord, start: byStart[0].start, end: byStart[0].end, breaks: [] };
+        for (let i = 1; i < byStart.length; i += 1) {
+            const s = byStart[i];
+            if (s.start <= cur.end + mergeGap) {
+                if (s.start > cur.end + 0.3) cur.breaks.push((cur.end + s.start) / 2);
+                cur.end = Math.max(cur.end, s.end);
+            } else {
+                merged.push(cur);
+                cur = { coord: g.coord, start: s.start, end: s.end, breaks: [] };
+            }
+        }
+        merged.push(cur);
+    }
+    return merged;
+}
+
+export function extractVectorPrimitives(vectors) {
+    const rawH = [];
+    const rawV = [];
+    const cellRects = [];
+    for (const [l, t, r, b, isStroked, isRectangle] of vectors) {
+        const w = r - l;
+        const h = b - t;
+        if (w < 0 || h < 0) continue;
+        if (h <= LINE_MAX_THICKNESS && w >= 12) {
+            rawH.push({ coord: (t + b) / 2, start: l, end: r });
+        } else if (w <= LINE_MAX_THICKNESS && h >= 8) {
+            rawV.push({ coord: (l + r) / 2, start: t, end: b });
+        } else if (isRectangle && w >= 14 && h >= 8) {
+            cellRects.push([l, t, r, b, isStroked]);
+            if (isStroked) {
+                rawH.push({ coord: t, start: l, end: r });
+                rawH.push({ coord: b, start: l, end: r });
+                rawV.push({ coord: l, start: t, end: b });
+                rawV.push({ coord: r, start: t, end: b });
+            }
+        }
+    }
+    const filledRects = cellRects.filter(r => !r[4] && (r[2] - r[0]) < 450 && (r[3] - r[1]) < 120);
+    if (filledRects.length >= 6) {
+        const xFreq = new Map();
+        const yFreq = new Map();
+        for (const r of filledRects) {
+            xFreq.set(Math.round(r[0]), (xFreq.get(Math.round(r[0])) || 0) + 1);
+            xFreq.set(Math.round(r[2]), (xFreq.get(Math.round(r[2])) || 0) + 1);
+            yFreq.set(Math.round(r[1]), (yFreq.get(Math.round(r[1])) || 0) + 1);
+            yFreq.set(Math.round(r[3]), (yFreq.get(Math.round(r[3])) || 0) + 1);
+        }
+        const gridFilled = filledRects.filter(r =>
+            ((xFreq.get(Math.round(r[0])) || 0) >= 3 || (xFreq.get(Math.round(r[2])) || 0) >= 3)
+            && ((yFreq.get(Math.round(r[1])) || 0) >= 3 || (yFreq.get(Math.round(r[3])) || 0) >= 3));
+        if (gridFilled.length >= 6) {
+            for (const [l, t, r, b] of gridFilled) {
+                rawH.push({ coord: t, start: l, end: r });
+                rawH.push({ coord: b, start: l, end: r });
+                rawV.push({ coord: l, start: t, end: b });
+                rawV.push({ coord: r, start: t, end: b });
+            }
+        }
+    }
+    return { hLines: mergeCollinear(rawH, COL_MERGE_GAP), vLines: mergeCollinear(rawV, COL_MERGE_GAP) };
+}
+
+function segmentsIntersect(h, v, tol = SNAP_TOL) {
+    return v.coord >= h.start - tol && v.coord <= h.end + tol
+        && h.coord >= v.start - tol && h.coord <= v.end + tol;
+}
+
+function hasEdgeCoverage(lines, coord, spanStart, spanEnd, tol = SNAP_TOL + 1.0) {
+    const spanLen = spanEnd - spanStart;
+    if (spanLen <= 0.5) return true;
+    let covered = 0;
+    for (const line of lines) {
+        if (Math.abs(line.coord - coord) > tol) continue;
+        const ov = Math.min(line.end, spanEnd) - Math.max(line.start, spanStart);
+        if (ov > 0) covered += ov;
+    }
+    return covered >= spanLen * 0.5;
+}
+
+function groupVisualRows(items, medH) {
+    const valid = items.filter(i => i.str && i.str.trim());
+    if (!valid.length) return [];
+    const yTol = Math.max(2, Math.min(medH * 0.45, 10));
+    const sorted = [...valid].sort((a, b) => {
+        const dy = a.yTop - b.yTop;
+        return Math.abs(dy) > yTol ? dy : a.x - b.x;
+    });
+    const rows = [];
+    for (const item of sorted) {
+        const existing = rows.find(r => Math.abs(r[0].yTop - item.yTop) <= yTol);
+        if (existing) existing.push(item);
+        else rows.push([item]);
+    }
+    return rows.map(r => r.sort((a, b) => a.x - b.x));
+}
+
+function buildTextChunks(row, medH, gapFactor = 0.78) {
+    const sorted = [...row].filter(i => i.str?.trim()).sort((a, b) => a.x - b.x);
+    if (!sorted.length) return [];
+    const chunks = [];
+    let cur = null;
+    for (const item of sorted) {
+        const w = item.w || item.bbox?.width || 0;
+        const h = item.h || item.bbox?.height || medH;
+        const right = item.x + w;
+        if (!cur) {
+            cur = { items: [item], x: item.x, right, yTop: item.yTop, yBottom: item.yTop + h, h };
+            continue;
+        }
+        const gap = item.x - cur.right;
+        const localH = Math.min(cur.h, h);
+        const maxGap = Math.max(3.0, Math.min(localH * gapFactor, 11));
+        if (gap <= maxGap) {
+            cur.items.push(item);
+            cur.right = Math.max(cur.right, right);
+            cur.yTop = Math.min(cur.yTop, item.yTop);
+            cur.yBottom = Math.max(cur.yBottom, item.yTop + h);
+            cur.h = Math.max(cur.h, h);
+        } else {
+            chunks.push(cur);
+            cur = { items: [item], x: item.x, right, yTop: item.yTop, yBottom: item.yTop + h, h };
+        }
+    }
+    if (cur) chunks.push(cur);
+    return chunks;
+}
+
+function isProseLikeCell(text) {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    const words = trimmed.split(/\s+/);
+    if (words.length < 5) return false;
+    const lowerWords = words.filter(w => /[a-z\u00e0-\u024f]/u.test(w)).length;
+    return lowerWords >= 3 && trimmed.length >= 28;
+}
+
+function isArticleLengthCell(text) {
+    const trimmed = text.trim();
+    if (trimmed.length < 180) return false;
+    const words = trimmed.split(/\s+/);
+    if (words.length < 28) return false;
+    const lowerWords = words.filter(w => /[a-z\u00e0-\u024f]/u.test(w)).length;
+    return lowerWords / words.length >= 0.55;
+}
+
+function columnLooksLikeWrappedProse(vals) {
+    if (vals.length < 3) return false;
+    let continuations = 0;
+    let pairs = 0;
+    for (let i = 0; i < vals.length - 1; i += 1) {
+        const a = vals[i];
+        const b = vals[i + 1];
+        if (a.length < 10 || b.length < 10) continue;
+        pairs += 1;
+        if (/[a-z\u00e0-\u024f,]$/u.test(a) && /^[a-z\u00e0-\u024f]/u.test(b)) {
+            continuations += 1;
+        }
+    }
+    return pairs >= 2 && continuations >= 2 && continuations / pairs >= 0.45;
+}
+
+function isNumericCell(text) {
+    const v = text.trim();
+    if (!v || v.length > 32) return false;
+    return /(?:^|\s)[+−-]?[$€£¥]?(?:\d+[.,]?\d*|\d*\.\d+)%?(?:\s|$)/.test(v);
+}
+
+function looksLikeProseGrid(rows) {
+    const numCols = rows[0]?.length || 0;
+    if (numCols < 2 || rows.length < 2) return false;
+    const populated = rows.flat().map(v => v.trim()).filter(Boolean);
+    if (!populated.length) return true;
+    const numericCount = populated.filter(isNumericCell).length;
+    const numericRatio = numericCount / populated.length;
+    if (numericRatio >= 0.25) return false;
+
+    const articleCells = populated.filter(isArticleLengthCell).length;
+    if (articleCells >= 2 && numericRatio < 0.2) return true;
+
+    let proseCols = 0;
+    let wrappedCols = 0;
+    for (let c = 0; c < numCols; c += 1) {
+        const vals = rows.map(r => (r[c] || '').trim()).filter(Boolean);
+        if (vals.length < 3) continue;
+        const longCount = vals.filter(isProseLikeCell).length;
+        if (longCount / vals.length >= 0.55) proseCols += 1;
+        if (columnLooksLikeWrappedProse(vals)) wrappedCols += 1;
+    }
+    if (proseCols >= 2) return true;
+    if (wrappedCols >= 2 && numericRatio < 0.15) return true;
+    return false;
+}
+
+function expandPackedSpans(insideItems, xs, compV, readWords, medH) {
+    let wordsCache = null;
+    const expanded = [];
+    for (const item of insideItems) {
+        const itemL = item.x;
+        const itemR = item.x + (item.w || item.bbox?.width || 0);
+        const itemTop = item.yTop;
+        const itemBot = itemTop + (item.h || item.bbox?.height || medH);
+        const tokens = item.str.trim().split(/\s+/);
+        const crossedRule = tokens.length >= 2 && xs.slice(1, -1).some(x =>
+            itemL < x - 2 && itemR > x + 2 && hasEdgeCoverage(compV, x, itemTop, itemBot, SNAP_TOL + 2));
+        if (!crossedRule || !readWords) {
+            expanded.push(item);
+            continue;
+        }
+        if (wordsCache === null) {
+            wordsCache = readWords() || [];
+        }
+        const matchedWords = wordsCache.filter(w => {
+            const [wl, wt, wr, wb] = w.box;
+            const wcx = (wl + wr) / 2;
+            const wcy = (wt + wb) / 2;
+            return wcx >= itemL - 2 && wcx <= itemR + 2 && wcy >= itemTop - 3 && wcy <= itemBot + 3;
+        });
+        const normSpan = item.str.normalize('NFC').replace(/\s+/g, '');
+        const normWords = matchedWords.map(w => w.text).join('').normalize('NFC').replace(/\s+/g, '');
+        if (matchedWords.length >= 2 && normWords === normSpan) {
+            for (const w of matchedWords) {
+                const [wl, wt, wr, wb] = w.box;
+                expanded.push({
+                    str: w.text,
+                    x: wl,
+                    yTop: wt,
+                    w: Math.max(0.5, wr - wl),
+                    h: Math.max(1, wb - wt),
+                    bbox: { x: wl, y: wt, width: Math.max(0.5, wr - wl), height: Math.max(1, wb - wt) },
+                });
+            }
+        } else {
+            expanded.push(item);
+        }
+    }
+    return expanded;
+}
+
+function pruneEmptyColumns(rows, cells) {
+    const nRows = rows.length;
+    const nCols = rows[0]?.length || 0;
+    if (nCols <= 2) return { rows, cells };
+    const colHasContent = new Uint8Array(nCols);
+    for (let r = 0; r < nRows; r += 1) {
+        for (let c = 0; c < nCols; c += 1) {
+            if (rows[r][c]) colHasContent[c] = 1;
+        }
+    }
+    const keepCols = [];
+    for (let c = 0; c < nCols; c += 1) {
+        if (colHasContent[c]) keepCols.push(c);
+    }
+    if (keepCols.length === nCols || keepCols.length < 2) return { rows, cells };
+
+    const newIndexOf = new Int32Array(nCols).fill(-1);
+    keepCols.forEach((origC, newC) => { newIndexOf[origC] = newC; });
+
+    const newRows = rows.map(row => keepCols.map(c => row[c]));
+    const newCells = cells.map(row => keepCols.map(origC => {
+        const cell = row[origC];
+        if (!cell) return { text: '', bbox: null, rowSpan: 1, columnSpan: 1 };
+        const span = cell.columnSpan || 1;
+        if (span <= 1) return cell;
+        let keptInSpan = 0;
+        for (let k = origC; k < Math.min(nCols, origC + span); k += 1) {
+            if (newIndexOf[k] !== -1) keptInSpan += 1;
+        }
+        return { ...cell, columnSpan: Math.max(1, keptInSpan) };
+    }));
+    return { rows: newRows, cells: newCells };
+}
+
+function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) {
+    const nH = hLines.length;
+    const nV = vLines.length;
+    if (nH < 2 || nV < 2) return [];
+
+    const hVisited = new Uint8Array(nH);
+    const vVisited = new Uint8Array(nV);
+    const components = [];
+
+    for (let i = 0; i < nH; i += 1) {
+        if (hVisited[i]) continue;
+        const compH = [];
+        const compV = [];
+        const q = [['h', i]];
+        hVisited[i] = 1;
+        while (q.length) {
+            const [kind, idx] = q.pop();
+            if (kind === 'h') {
+                compH.push(hLines[idx]);
+                for (let j = 0; j < nV; j += 1) {
+                    if (!vVisited[j] && segmentsIntersect(hLines[idx], vLines[j])) {
+                        vVisited[j] = 1;
+                        q.push(['v', j]);
+                    }
+                }
+            } else {
+                compV.push(vLines[idx]);
+                for (let j = 0; j < nH; j += 1) {
+                    if (!hVisited[j] && segmentsIntersect(hLines[j], vLines[idx])) {
+                        hVisited[j] = 1;
+                        q.push(['h', j]);
+                    }
+                }
+            }
+        }
+        if (compH.length >= 2 && compV.length >= 2) components.push({ h: compH, v: compV });
+    }
+
+    const tables = [];
+    for (const comp of components) {
+        const xs = clusterCoords(comp.v.map(l => l.coord), 3.0);
+        const ys = clusterCoords(comp.h.map(l => l.coord), 3.0);
+        if (xs.length < 3 || ys.length < 2) continue;
+        const left = xs[0];
+        const right = xs.at(-1);
+        const top = ys[0];
+        const bottom = ys.at(-1);
+        if (right - left < 50 || bottom - top < 20) continue;
+        if (xs.length - 1 > 35 || ys.length - 1 > 200) continue;
+
+        const insideItems = items.filter(item => {
+            if (!item.str?.trim()) return false;
+            const cx = item.x + (item.w || item.bbox?.width || 0) / 2;
+            const cy = item.yTop + (item.h || item.bbox?.height || medH) / 2;
+            return cx >= left - 2 && cx <= right + 2 && cy >= top - 2 && cy <= bottom + 2;
+        });
+        if (insideItems.length < 4) continue;
+
+        const nCols = xs.length - 1;
+        const workItems = expandPackedSpans(insideItems, xs, comp.v, readWords, medH);
+
+        let finalYs = ys;
+        if (ys.length <= 4) {
+            const expandedYs = [ys[0]];
+            for (let r = 0; r < ys.length - 1; r += 1) {
+                const bandTop = ys[r];
+                const bandBot = ys[r + 1];
+                const bandItems = workItems.filter(it => {
+                    const cy = it.yTop + (it.h || medH) / 2;
+                    return cy >= bandTop - 1 && cy <= bandBot + 1;
+                });
+                const visualRows = groupVisualRows(bandItems, medH);
+                if (visualRows.length >= 3 && (bandBot - bandTop) > medH * 3.5) {
+                    const multiColRows = visualRows.filter(vr => {
+                        const colsHit = new Set(vr.map(it => {
+                            const cx = it.x + (it.w || 0) / 2;
+                            return xs.findIndex(x => x > cx) - 1;
+                        }).filter(c => c >= 0 && c < nCols));
+                        return colsHit.size >= 2;
+                    });
+                    if (multiColRows.length >= 2) {
+                        for (let k = 1; k < visualRows.length; k += 1) {
+                            const prevMaxY = Math.max(...visualRows[k - 1].map(i => i.yTop + (i.h || medH)));
+                            const nextMinY = Math.min(...visualRows[k].map(i => i.yTop));
+                            expandedYs.push((prevMaxY + nextMinY) / 2);
+                        }
+                    }
+                }
+                expandedYs.push(bandBot);
+            }
+            finalYs = expandedYs;
+        }
+
+        const nRows = finalYs.length - 1;
+        if (nRows < 2 || nCols < 2) continue;
+        const syntheticYSet = new Set(finalYs.filter(y => !ys.some(orig => Math.abs(orig - y) <= 2)));
+
+        const visited = Array.from({ length: nRows }, () => new Uint8Array(nCols));
+        const cellRectsList = [];
+        for (let r = 0; r < nRows; r += 1) {
+            for (let c = 0; c < nCols; c += 1) {
+                if (visited[r][c]) continue;
+                let cEnd = c;
+                while (cEnd + 1 < nCols && !hasEdgeCoverage(comp.v, xs[cEnd + 1], finalYs[r], finalYs[r + 1])) {
+                    if (visited[r][cEnd + 1]) break;
+                    cEnd += 1;
+                }
+                let rEnd = r;
+                while (rEnd + 1 < nRows
+                    && !syntheticYSet.has(finalYs[rEnd + 1])
+                    && !hasEdgeCoverage(comp.h, finalYs[rEnd + 1], xs[c], xs[cEnd + 1])) {
+                    const leftOk = c === 0 || hasEdgeCoverage(comp.v, xs[c], finalYs[rEnd + 1], finalYs[rEnd + 2]);
+                    const rightOk = cEnd === nCols - 1 || hasEdgeCoverage(comp.v, xs[cEnd + 1], finalYs[rEnd + 1], finalYs[rEnd + 2]);
+                    if (!leftOk || !rightOk) break;
+                    rEnd += 1;
+                }
+                for (let rr = r; rr <= rEnd; rr += 1) {
+                    for (let cc = c; cc <= cEnd; cc += 1) visited[rr][cc] = 1;
+                }
+                cellRectsList.push({ r, c, rEnd, cEnd, l: xs[c], rX: xs[cEnd + 1], t: finalYs[r], b: finalYs[rEnd + 1], items: [] });
+            }
+        }
+
+        for (const item of workItems) {
+            const cx = item.x + (item.w || item.bbox?.width || 0) / 2;
+            const cy = item.yTop + (item.h || item.bbox?.height || medH) / 2;
+            let target = cellRectsList.find(cell => cx >= cell.l && cx < cell.rX && cy >= cell.t && cy < cell.b);
+            if (!target) {
+                let bestDist = Infinity;
+                for (const cell of cellRectsList) {
+                    const dx = cx < cell.l ? cell.l - cx : cx > cell.rX ? cx - cell.rX : 0;
+                    const dy = cy < cell.t ? cell.t - cy : cy > cell.b ? cy - cell.b : 0;
+                    const d = dx + dy;
+                    if (d < bestDist && d <= 4) {
+                        bestDist = d;
+                        target = cell;
+                    }
+                }
+            }
+            if (target) target.items.push(item);
+        }
+
+        const gridRows = Array.from({ length: nRows }, () => new Array(nCols).fill(''));
+        const gridCells = Array.from({ length: nRows }, () =>
+            Array.from({ length: nCols }, () => ({ text: '', bbox: null, rowSpan: 1, columnSpan: 1 })));
+        for (const cell of cellRectsList) {
+            const text = formatCellText(cell.items, medH);
+            const bbox = cell.items.length
+                ? unionBBoxes(cell.items.map(i => i.bbox).filter(Boolean), viewport?.width, viewport?.height)
+                : null;
+            gridRows[cell.r][cell.c] = text;
+            gridCells[cell.r][cell.c] = {
+                text,
+                bbox,
+                rowSpan: cell.rEnd - cell.r + 1,
+                columnSpan: cell.cEnd - cell.c + 1,
+            };
+        }
+
+        const nonEmptyRowIdx = [];
+        for (let r = 0; r < nRows; r += 1) {
+            if (gridRows[r].some(Boolean)) nonEmptyRowIdx.push(r);
+        }
+        if (nonEmptyRowIdx.length < 2) continue;
+
+        const populatedCells = gridRows.flat().filter(Boolean).length;
+        const distinctColsWithText = new Set();
+        for (let r = 0; r < nRows; r += 1) {
+            for (let c = 0; c < nCols; c += 1) {
+                if (gridRows[r][c]) distinctColsWithText.add(c);
+            }
+        }
+        if (distinctColsWithText.size < 2 || populatedCells < 4) continue;
+
+        const activeTotalCells = nonEmptyRowIdx.length * nCols;
+        if (activeTotalCells >= 25 && populatedCells / activeTotalCells < 0.12) continue;
+
+        let finalRows = nonEmptyRowIdx.length === nRows ? gridRows : nonEmptyRowIdx.map(r => gridRows[r]);
+        let finalCells = nonEmptyRowIdx.length === nRows
+            ? gridCells
+            : nonEmptyRowIdx.map(r => gridCells[r].map(cell => ({ ...cell, rowSpan: 1 })));
+
+        ({ rows: finalRows, cells: finalCells } = pruneEmptyColumns(finalRows, finalCells));
+        if (looksLikeProseGrid(finalRows)) continue;
+
+        const bbox = normalizeBBox(
+            unionBBoxes(
+                [...insideItems.map(i => i.bbox).filter(Boolean), { x: left, y: top, width: right - left, height: bottom - top }],
+                viewport?.width,
+                viewport?.height,
+            ),
+            viewport?.width,
+            viewport?.height,
+        );
+        if (!bbox) continue;
+        tables.push({
+            rows: finalRows,
+            cells: finalCells,
+            bbox,
+            yTop: bbox.y,
+            yBottom: bbox.y + bbox.height,
+            consumed: new Set(insideItems),
+        });
+    }
+    return tables;
+}
+
+function bandLooksLikeCaptionOrProseSeparator(bandItems, medH) {
+    const vRows = groupVisualRows(bandItems, medH);
+    if (!vRows.length) return false;
+    const text = formatCellText(bandItems, medH);
+    return /^(?:Table|Tab\.?)\s+\d+/i.test(text) && vRows.length <= 3;
+}
+
+function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
+    const pageW = viewport?.width || 600;
+    const pageH = viewport?.height || 800;
+    const wideRules = hLines
+        .filter(h => (h.end - h.start) >= Math.max(80, pageW * 0.22))
+        .sort((a, b) => a.coord - b.coord);
+    if (wideRules.length < 2) return [];
+
+    const rawStacks = [];
+    for (const rule of wideRules) {
+        let matched = null;
+        for (const stack of rawStacks) {
+            const ref = stack.at(-1);
+            const sameX = Math.abs(rule.start - stack[0].start) <= 18 && Math.abs(rule.end - stack[0].end) <= 18;
+            const notTooFar = (rule.coord - ref.coord) <= Math.max(pageH * 0.65, 420);
+            if (sameX && notTooFar) {
+                matched = stack;
+                break;
+            }
+        }
+        if (matched) matched.push(rule);
+        else rawStacks.push([rule]);
+    }
+
+    const stacks = [];
+    for (const raw of rawStacks) {
+        if (raw.length < 2) continue;
+        const left = Math.min(...raw.map(r => r.start));
+        const right = Math.max(...raw.map(r => r.end));
+        let cur = [raw[0]];
+        for (let i = 1; i < raw.length; i += 1) {
+            const bTop = raw[i - 1].coord;
+            const bBot = raw[i].coord;
+            const bItems = items.filter(it => {
+                if (!it.str?.trim() || alreadyConsumed.has(it)) return false;
+                const cx = it.x + (it.w || it.bbox?.width || 0) / 2;
+                const cy = it.yTop + (it.h || it.bbox?.height || medH) / 2;
+                return cx >= left - 4 && cx <= right + 4 && cy > bTop + 1 && cy < bBot - 1;
+            });
+            const isCaptionSep = bItems.length > 0 && bandLooksLikeCaptionOrProseSeparator(bItems, medH);
+            const isEmptyWideGap = bItems.length === 0 && (bBot - bTop) >= Math.max(18, medH * 2.0);
+            if (isCaptionSep || isEmptyWideGap) {
+                if (cur.length >= 2) stacks.push(cur);
+                cur = [raw[i]];
+            } else {
+                cur.push(raw[i]);
+            }
+        }
+        if (cur.length >= 2) stacks.push(cur);
+    }
+
+    const tables = [];
+    for (const stack of stacks) {
+        if (stack.length < 2) continue;
+        const left = Math.min(...stack.map(r => r.start));
+        const right = Math.max(...stack.map(r => r.end));
+        const top = stack[0].coord;
+        const bottom = stack.at(-1).coord;
+        if (bottom - top < 20) continue;
+        if (stack.length === 2 && (bottom - top) > pageH * 0.72) continue;
+
+        const regionItems = items.filter(item => {
+            if (!item.str?.trim() || alreadyConsumed.has(item)) return false;
+            const cx = item.x + (item.w || item.bbox?.width || 0) / 2;
+            const cy = item.yTop + (item.h || item.bbox?.height || medH) / 2;
+            return cx >= left - 4 && cx <= right + 4 && cy >= top - 2 && cy <= bottom + 2;
+        });
+        if (regionItems.length < 4) continue;
+
+        const bands = [];
+        for (let i = 0; i < stack.length - 1; i += 1) {
+            const bTop = stack[i].coord;
+            const bBot = stack[i + 1].coord;
+            if (bBot - bTop < 4) continue;
+            const bItems = regionItems.filter(it => {
+                const cy = it.yTop + (it.h || medH) / 2;
+                return cy >= bTop - 1 && cy <= bBot + 1;
+            });
+            if (bItems.length) bands.push({ top: bTop, bottom: bBot, items: bItems, rule: stack[i] });
+        }
+        if (!bands.length) continue;
+
+        while (bands.length >= 2 && bandLooksLikeCaptionOrProseSeparator(bands[0].items, medH)) {
+            bands.shift();
+        }
+        if (!bands.length) continue;
+
+        const tableTop = bands[0].top;
+        const tableBottom = bands.at(-1).bottom;
+        const usedItems = bands.flatMap(b => b.items);
+
+        const bodyBands = bands.length >= 2 ? bands.slice(1) : bands;
+        const allChunks = [];
+        let totalBodyVisualRows = 0;
+        for (const band of bodyBands) {
+            const vRows = groupVisualRows(band.items, medH);
+            totalBodyVisualRows += vRows.length;
+            for (const vr of vRows) {
+                const chunks = buildTextChunks(vr, medH, 0.72);
+                if (chunks.length === 1 && (chunks[0].right - chunks[0].x) > (right - left) * 0.55) continue;
+                allChunks.push(...chunks);
+            }
+        }
+        if (allChunks.length < 4) continue;
+
+        const spanW = right - left;
+        const step = 1.0;
+        const nBins = Math.max(10, Math.ceil(spanW / step));
+        const counts = new Int32Array(nBins);
+        for (const ch of allChunks) {
+            const i0 = Math.max(0, Math.floor((ch.x - left) / step));
+            const i1 = Math.min(nBins - 1, Math.floor((ch.right - left) / step));
+            for (let i = i0; i <= i1; i += 1) counts[i] += 1;
+        }
+
+        const allowCross = totalBodyVisualRows >= 8 ? 1 : 0;
+        const minGutterW = Math.max(3.0, Math.min(medH * 0.42, 7));
+        const gutters = [];
+        let runStart = -1;
+        for (let i = 0; i <= nBins; i += 1) {
+            const open = i < nBins && counts[i] <= allowCross;
+            if (open && runStart === -1) runStart = i;
+            else if (!open && runStart !== -1) {
+                const g0 = left + runStart * step;
+                const g1 = left + i * step;
+                if ((g1 - g0) >= minGutterW && runStart > 2 && i < nBins - 2) {
+                    gutters.push((g0 + g1) / 2);
+                }
+                runStart = -1;
+            }
+        }
+
+        const allBreaks = stack.flatMap(r => r.breaks || []);
+        if (allBreaks.length >= 2) {
+            const clusteredBreaks = clusterCoords(allBreaks, 3.0).filter(bx => {
+                const nearCount = allBreaks.filter(b => Math.abs(b - bx) <= 3.0).length;
+                return nearCount >= 2 && bx > left + 10 && bx < right - 10;
+            });
+            for (const bx of clusteredBreaks) {
+                if (!gutters.some(g => Math.abs(g - bx) <= 8)) {
+                    const bin = Math.min(nBins - 1, Math.max(0, Math.floor((bx - left) / step)));
+                    if (counts[bin] <= Math.max(1, Math.floor(totalBodyVisualRows * 0.15))) {
+                        gutters.push(bx);
+                    }
+                }
+            }
+        }
+
+        gutters.sort((a, b) => a - b);
+        const colStops = [left - 4, ...gutters, right + 4];
+        const nCols = colStops.length - 1;
+        if (nCols < 2 || nCols > 30) continue;
+
+        const colForX = cx => Math.max(0, Math.min(nCols - 1, colStops.findIndex(x => x > cx) - 1));
+
+        const logicalRows = [];
+        let headerRowCount = 0;
+        for (let bi = 0; bi < bands.length; bi += 1) {
+            const band = bands[bi];
+            const isHeader = bands.length >= 2 && bi === 0;
+            const vRows = groupVisualRows(band.items, medH);
+
+            if (isHeader) {
+                const row0Chunks = vRows.length >= 2 ? buildTextChunks(vRows[0], medH, 0.72) : [];
+                const hasSuperHeader = row0Chunks.some(ch => {
+                    let hitCols = 0;
+                    for (let c = 0; c < nCols; c += 1) {
+                        const ov = Math.min(ch.right, colStops[c + 1]) - Math.max(ch.x, colStops[c]);
+                        if (ov > Math.min(ch.right - ch.x, colStops[c + 1] - colStops[c]) * 0.25 && ov > 2) hitCols += 1;
+                    }
+                    return hitCols >= 2;
+                });
+                if (hasSuperHeader) {
+                    logicalRows.push({ isHeader: true, items: vRows[0], detectColSpan: true });
+                    logicalRows.push({ isHeader: true, items: vRows.slice(1).flat(), detectColSpan: false });
+                    headerRowCount = 2;
+                } else {
+                    logicalRows.push({ isHeader: true, items: band.items, detectColSpan: vRows.length === 1 });
+                    headerRowCount = 1;
+                }
+                continue;
+            }
+
+            const multiColVRows = vRows.filter(vr => {
+                const colsHit = new Set(vr.map(it => colForX(it.x + (it.w || it.bbox?.width || 0) / 2)));
+                return colsHit.size >= 2;
+            }).length;
+
+            const shouldSubdivide = vRows.length >= 2 && (
+                bands.length <= 3
+                || (multiColVRows >= 2 && multiColVRows >= vRows.length * 0.5)
+            );
+
+            if (shouldSubdivide) {
+                for (const vr of vRows) {
+                    logicalRows.push({ isHeader: false, items: vr, detectColSpan: false });
+                }
+            } else {
+                logicalRows.push({ isHeader: false, items: band.items, detectColSpan: false });
+            }
+        }
+
+        if (logicalRows.length < 2) continue;
+
+        const gridRows = [];
+        const gridCells = [];
+        for (const lr of logicalRows) {
+            const rowVals = new Array(nCols).fill('');
+            const rowCellItems = Array.from({ length: nCols }, () => []);
+            const rowCellMeta = Array.from({ length: nCols }, () => ({ columnSpan: 1 }));
+
+            if (lr.detectColSpan) {
+                const chunks = buildTextChunks(lr.items, medH, 0.72);
+                for (const ch of chunks) {
+                    const spanned = [];
+                    for (let c = 0; c < nCols; c += 1) {
+                        const ov = Math.min(ch.right, colStops[c + 1]) - Math.max(ch.x, colStops[c]);
+                        const colW = colStops[c + 1] - colStops[c];
+                        if (ov > Math.min(ch.right - ch.x, colW) * 0.25 && ov > 2) spanned.push(c);
+                    }
+                    if (spanned.length >= 2) {
+                        const c0 = spanned[0];
+                        const c1 = spanned.at(-1);
+                        rowCellItems[c0].push(...ch.items);
+                        rowCellMeta[c0].columnSpan = Math.max(rowCellMeta[c0].columnSpan, c1 - c0 + 1);
+                    } else {
+                        const c = colForX((ch.x + ch.right) / 2);
+                        rowCellItems[c].push(...ch.items);
+                    }
+                }
+            } else {
+                for (const item of lr.items) {
+                    const c = colForX(item.x + (item.w || item.bbox?.width || 0) / 2);
+                    rowCellItems[c].push(item);
+                }
+            }
+
+            const cells = rowCellItems.map((cItems, c) => {
+                const text = formatCellText(cItems, medH);
+                rowVals[c] = text;
+                const bbox = cItems.length
+                    ? unionBBoxes(cItems.map(i => i.bbox).filter(Boolean), viewport?.width, viewport?.height)
+                    : null;
+                return { text, bbox, rowSpan: 1, columnSpan: rowCellMeta[c].columnSpan };
+            });
+            if (rowVals.some(Boolean)) {
+                gridRows.push(rowVals);
+                gridCells.push(cells);
+            }
+        }
+
+        if (gridRows.length < 2) continue;
+        const multiColRowRatio = gridRows.filter(r => r.filter(Boolean).length >= 2).length / gridRows.length;
+        if (multiColRowRatio < 0.45) continue;
+        if (looksLikeProseGrid(gridRows)) continue;
+
+        const populated = gridRows.flat().filter(Boolean).length;
+        const fillDensity = populated / (gridRows.length * nCols);
+        if (nCols >= 6 && fillDensity < 0.25) continue;
+
+        const pruned = pruneEmptyColumns(gridRows, gridCells);
+        const bbox = normalizeBBox(
+            unionBBoxes(
+                [...usedItems.map(i => i.bbox).filter(Boolean), { x: left, y: tableTop, width: right - left, height: tableBottom - tableTop }],
+                viewport?.width,
+                viewport?.height,
+            ),
+            viewport?.width,
+            viewport?.height,
+        );
+        if (!bbox) continue;
+        tables.push({
+            rows: pruned.rows,
+            cells: pruned.cells,
+            headerRows: headerRowCount || 1,
+            bbox,
+            yTop: bbox.y,
+            yBottom: bbox.y + bbox.height,
+            consumed: new Set(usedItems),
+        });
+    }
+    return tables;
+}
+
+export function extractVectorTables(vectors, items, viewport, readWords = null) {
+    if (!vectors?.length || !items?.length) return { tables: [], nonTableItems: items || [] };
+    const horizontalItems = items.filter(item => !item.vertical);
+    if (horizontalItems.length < 4) return { tables: [], nonTableItems: items };
+
+    const medH = medianValue(horizontalItems.map(i => i.h || i.bbox?.height), 10);
+    const { hLines, vLines } = extractVectorPrimitives(vectors);
+
+    const lattice = extractLatticeTables(hLines, vLines, horizontalItems, viewport, medH, readWords);
+    const consumed = new Set();
+    for (const t of lattice) {
+        for (const it of t.consumed) consumed.add(it);
+    }
+
+    const remainingH = hLines.filter(h => !lattice.some(t =>
+        h.coord >= t.yTop - 3 && h.coord <= t.yBottom + 3
+        && h.start >= t.bbox.x - 5 && h.end <= t.bbox.x + t.bbox.width + 5));
+
+    const booktabs = extractBooktabsTables(remainingH, horizontalItems, viewport, medH, consumed);
+    for (const t of booktabs) {
+        for (const it of t.consumed) consumed.add(it);
+    }
+
+    const tables = [...lattice, ...booktabs]
+        .sort((a, b) => a.yTop - b.yTop || (a.bbox?.x ?? 0) - (b.bbox?.x ?? 0))
+        .map(({ consumed: _consumed, ...rest }) => rest);
+    const nonTableItems = items.filter(it => !consumed.has(it));
+    return { tables, nonTableItems };
+}
