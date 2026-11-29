@@ -74,8 +74,21 @@ jobs:
             python -m pip freeze
           } > "$BENCH_DIR/report/environment.txt"
           data="$BENCH_DIR/dataset/bench_data"
-          node scripts/benchmark-public-export.mjs olmocr "$data/pdfs" "$data/decompiler" >/dev/null
-          [[ $(find "$data/pdfs" -name '*.pdf' | wc -l) -eq 1403 ]]
+          python - "$data/pdfs" <<'PY'
+          import sys
+          from pathlib import Path
+          from pypdf import PdfReader
+
+          files = sorted(Path(sys.argv[1]).rglob('*.pdf'))
+          if len(files) != 1403:
+              raise SystemExit(f'Expected 1,403 official PDFs, found {len(files)}')
+          for pdf in files:
+              if len(PdfReader(pdf).pages) != 1:
+                  raise SystemExit(f'Expected one page in {pdf.name}')
+          PY
+          node scripts/benchmark-public-export.mjs olmocr "$data/pdfs" "$data/decompiler" --single-page --quality-only \
+            | python -c 'import json,sys; [print(line, end="") for line in sys.stdin if "errorCode" in json.loads(line)]' \
+            > "$BENCH_DIR/report/extraction-errors.txt"
           [[ $(find "$data/decompiler" -name '*.md' | wc -l) -eq 1403 ]]
       - name: Score every official split
         run: |

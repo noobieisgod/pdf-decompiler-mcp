@@ -4,10 +4,12 @@ import { loadConfig } from '../src/config/runtime.mjs';
 import { PdfDecompilerError } from '../src/core/errors.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 
-const [format, input, output] = process.argv.slice(2);
-if (!['olmocr', 'omni'].includes(format) || !input || !output) {
-    throw new Error('Usage: node scripts/benchmark-public-export.mjs <olmocr|omni> <pdf-dir> <prediction-dir>');
+const [format, input, output, ...flags] = process.argv.slice(2);
+if (!['olmocr', 'omni'].includes(format) || !input || !output || flags.some(flag => !['--single-page', '--quality-only'].includes(flag))) {
+    throw new Error('Usage: node scripts/benchmark-public-export.mjs <olmocr|omni> <pdf-dir> <prediction-dir> [--single-page] [--quality-only]');
 }
+const singlePage = format === 'omni' || flags.includes('--single-page');
+const captureTiming = !flags.includes('--quality-only');
 
 const sourceDirectory = await fs.realpath(input);
 const outputDirectory = path.resolve(output);
@@ -21,24 +23,25 @@ async function writePrediction(relative, page, markdown, started, errorCode) {
     const filename = path.join(outputDirectory, format === 'omni' ? `${stem}.md` : `${stem}_pg${page}_repeat1.md`);
     await fs.mkdir(path.dirname(filename), { recursive: true });
     await fs.writeFile(filename, markdown);
-    console.log(JSON.stringify({ pdf: relative, page, bytes: Buffer.byteLength(markdown), elapsedMs: performance.now() - started, errorCode }));
+    console.log(JSON.stringify({ pdf: relative, page, bytes: Buffer.byteLength(markdown),
+        elapsedMs: captureTiming ? performance.now() - started : undefined, errorCode }));
 }
 
 try {
     for (const relative of files) {
-        const started = performance.now();
+        const started = captureTiming ? performance.now() : null;
         let opened;
         try {
             opened = await manager.open({ source: path.join(sourceDirectory, relative), pages: [{ start: 1, end: 1 }] });
         } catch (error) {
-            // Official Omni inputs are single-page image wrappers, so a parser failure still has a known prediction name.
-            if (format !== 'omni' || !(error instanceof PdfDecompilerError)
+            // With known single-page inputs, a parser failure still has a known prediction name.
+            if (!singlePage || !(error instanceof PdfDecompilerError)
                 || !['PDF_PARSER_CRASH', 'PDF_PARSER_TIMEOUT'].includes(error.code)) throw error;
             await writePrediction(relative, 1, '', started, error.code);
             continue;
         }
         try {
-            if (format === 'omni' && opened.totalPages !== 1) throw new Error(`Expected a single-page PDF: ${relative}`);
+            if (singlePage && opened.totalPages !== 1) throw new Error(`Expected a single-page PDF: ${relative}`);
             for (let page = 1; page <= opened.totalPages; page++) {
                 const pageOpen = page === 1 ? opened : await manager.open({
                     documentId: opened.documentId, extractionFingerprint: opened.extractionFingerprint,
