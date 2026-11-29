@@ -1,0 +1,159 @@
+name: OmniDocBench
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: Official dataset scope
+        type: choice
+        options: [demo, full]
+        default: demo
+      candidate:
+        description: PDF Decompiler commit SHA
+        type: string
+        default: '4f1161655bcf94b84af117408634d0e2d6b6d388'
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      BENCH_DIR: ${{ runner.temp }}/omnidocbench
+      DATASET: ${{ inputs.dataset }}
+      CANDIDATE: ${{ inputs.candidate }}
+      DATASET_REVISION: aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec
+      EVALUATOR_REVISION: baf13e5a009cb3bc7400ab7891b6a05d7fd330b7
+      PDF_DECOMPILER_OCR_LANGUAGES: eng+chi_sim+chi_tra
+      PDF_DECOMPILER_SEMANTIC_ENABLED: '0'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_PROGRESS_BARS: '1'
+      OMP_THREAD_LIMIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.7'
+      - name: Prepare candidate and official inputs
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          mkdir -p "$BENCH_DIR"/{candidate,official,report,predictions}
+          git archive "$CANDIDATE" | tar -x -C "$BENCH_DIR/candidate"
+          cp scripts/benchmark-public-export.mjs "$BENCH_DIR/candidate/scripts/"
+          curl -fsSL --retry 3 "https://codeload.github.com/opendatalab/OmniDocBench/tar.gz/$EVALUATOR_REVISION" -o "$BENCH_DIR/eval.tar.gz"
+          echo "08e3ed5f45085cc67fab0c8a43bee317313dc56ea99cc3bbf25f62d0ea0692b2  $BENCH_DIR/eval.tar.gz" | sha256sum -c
+          tar -xzf "$BENCH_DIR/eval.tar.gz" --strip-components=1 -C "$BENCH_DIR/official"
+          python -m pip install 'huggingface_hub==0.36.0' 'hf-xet==1.2.0' 'PyMuPDF==1.26.5' 'tqdm==4.67.1'
+          if [[ "$DATASET" = full ]]; then
+            hf download opendatalab/OmniDocBench --repo-type dataset --revision "$DATASET_REVISION" \
+              --include 'images/*' OmniDocBench.json --local-dir "$BENCH_DIR/data" --quiet
+          else
+            mkdir -p "$BENCH_DIR/data"
+            cp -r "$BENCH_DIR/official/demo_data/omnidocbench_demo/images" "$BENCH_DIR/data/"
+            cp "$BENCH_DIR/official/demo_data/omnidocbench_demo/OmniDocBench_demo.json" "$BENCH_DIR/data/OmniDocBench.json"
+          fi
+          python -c "import runpy,sys; runpy.run_path(sys.argv[1])['batch_images_to_pdfs'](sys.argv[2],sys.argv[3])" \
+            "$BENCH_DIR/official/tools/image_to_pdf.py" "$BENCH_DIR/data/images" "$BENCH_DIR/pdfs" \
+            > "$BENCH_DIR/report/conversion.log" 2>&1
+      - name: Extract page Markdown
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim tesseract-ocr-chi-tra tesseract-ocr-osd time
+          cd "$BENCH_DIR/candidate"
+          npm ci
+          {
+            printf 'candidate=%s\nworkflow=%s\ndataset=%s\nevaluator=%s\nhf_dataset_revision=%s\nlanguages=%s\n' \
+              "$CANDIDATE" "$GITHUB_SHA" "$DATASET" "$EVALUATOR_REVISION" "$DATASET_REVISION" "$PDF_DECOMPILER_OCR_LANGUAGES"
+            uname -a
+            lscpu
+            free -b
+            node --version
+            tesseract --version
+            tesseract --list-langs
+            sha256sum /usr/share/tesseract-ocr/*/tessdata/{eng,chi_sim,chi_tra,osd}.traineddata
+            python -m pip freeze
+          } > "$BENCH_DIR/report/environment.txt"
+          /usr/bin/time -v -o "$BENCH_DIR/report/extraction-time.txt" \
+            node scripts/benchmark-public-export.mjs omni "$BENCH_DIR/pdfs" "$BENCH_DIR/predictions" \
+            > "$BENCH_DIR/report/pages.jsonl"
+      - name: Verify complete prediction set and prepare official configuration
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          work = Path(os.environ["BENCH_DIR"])
+          truth = json.loads((work / "data/OmniDocBench.json").read_text(encoding="utf-8"))
+          names = {Path(item["page_info"]["image_path"]).stem for item in truth}
+          predictions = {item.stem for item in (work / "predictions").glob("*.md")}
+          expected_count = 1651 if os.environ["DATASET"] == "full" else 18
+          assert len(truth) == len(names) == expected_count
+          assert names == predictions, (sorted(names - predictions)[:10], sorted(predictions - names)[:10])
+          config = (work / "official/configs/end2end.yaml").read_text(encoding="utf-8")
+          for old, new in {
+              "./demo_data/omnidocbench_demo/OmniDocBench_demo.json": "/inputs/OmniDocBench.json",
+              "./demo_data/end2end": "/predictions",
+              "cdm_workers: 13": "cdm_workers: 2",
+              "teds_workers: 13": "teds_workers: 2",
+              "match_workers: 13": "match_workers: 2",
+          }.items():
+              assert config.count(old) == 1, old
+              config = config.replace(old, new)
+          (work / "report/end2end.yaml").write_text(config, encoding="utf-8")
+          PY
+      - name: Run official scorer offline
+        run: |
+          set -euo pipefail
+          docker build --tag omni-evaluator - < scripts/omnidocbench.Dockerfile
+          mkdir -p "$BENCH_DIR/report/result"
+          docker run --rm --network none --cap-drop all --security-opt no-new-privileges --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1g --tmpfs /opt/omnidocbench/tmp:rw,nosuid,nodev,size=1g \
+            --user "$(id -u):$(id -g)" --env HOME=/tmp --env XDG_CACHE_HOME=/tmp/cache --env MPLCONFIGDIR=/tmp/mpl \
+            --mount "type=bind,source=$BENCH_DIR/data/OmniDocBench.json,target=/inputs/OmniDocBench.json,readonly" \
+            --mount "type=bind,source=$BENCH_DIR/predictions,target=/predictions,readonly" \
+            --mount "type=bind,source=$BENCH_DIR/report/end2end.yaml,target=/inputs/end2end.yaml,readonly" \
+            --mount "type=bind,source=$BENCH_DIR/report/result,target=/opt/omnidocbench/result" \
+            omni-evaluator bash -euc '
+              cat /opt/scorer-packages.txt
+              python3 -m pytest -q -p no:cacheprovider tools/test_environment_and_smoke.py::TestEnvironmentVersions tools/test_environment_and_smoke.py::TestCDMCalculation
+              python3 pdf_validation.py --config /inputs/end2end.yaml > /tmp/evaluator.log 2>&1
+            ' 2>&1 | tee "$BENCH_DIR/report/runtime-checks.log"
+          python - <<'PY'
+          import json
+          import math
+          import os
+          from pathlib import Path
+
+          report = Path(os.environ["BENCH_DIR"]) / "report"
+          summary = json.loads((report / "result/predictions_quick_match_run_summary.json").read_text(encoding="utf-8"))
+          expected_count = 1651 if os.environ["DATASET"] == "full" else 18
+          assert summary["stage_execution"]["page_match"]["page_count"] == expected_count
+          assert math.isfinite(summary["notebook_metric_summary"]["overall_notebook"])
+          print(json.dumps(summary["notebook_metric_summary"], indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omnidocbench-${{ inputs.dataset }}
+          path: |
+            ${{ env.BENCH_DIR }}/report/*.txt
+            ${{ env.BENCH_DIR }}/report/*.log
+            ${{ env.BENCH_DIR }}/report/*.yaml
+            ${{ env.BENCH_DIR }}/report/*.jsonl
+            ${{ env.BENCH_DIR }}/report/result/*_run_summary.json
+            ${{ env.BENCH_DIR }}/report/result/*_per_page_edit.json
+            ${{ env.BENCH_DIR }}/report/result/*_per_table_TEDS.json
+            ${{ env.BENCH_DIR }}/report/result/*_per_sample_CDM.json
+          retention-days: 30
