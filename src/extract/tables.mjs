@@ -1,5 +1,6 @@
 import {
     COL_X_TOLERANCE,
+    MIN_COLUMN_GUTTER_PT,
     ROUTE_TABLE_LIKELIHOOD,
     TABLE_MIN_COLS,
     TABLE_MIN_COV,
@@ -84,6 +85,36 @@ function buildRowInfo(row) {
         yTop: sorted.length ? Math.min(...sorted.map(item => item.yTop)) : 0,
         yBottom: sorted.length ? Math.max(...sorted.map(item => item.yTop + (item.h || 12))) : 0,
     };
+}
+
+function isSentenceLine(text) {
+    const line = text.trim();
+    return /[.!?。！？]["'”’)]?$/u.test(line) && line.split(/\s+/).length >= 4;
+}
+
+function hasTwoProseLanes(rows) {
+    const spans = rows.flatMap(row => row.items).sort((a, b) => a.x - b.x);
+    let right = spans[0].x;
+    let gutter;
+    for (const span of spans) {
+        if (span.x - right >= MIN_COLUMN_GUTTER_PT) {
+            if (gutter !== undefined) return false;
+            gutter = (right + span.x) / 2;
+        }
+        right = Math.max(right, span.x + span.w);
+    }
+    if (gutter === undefined) return false;
+
+    let leftSentences = 0;
+    let rightSentences = 0;
+    for (const { items } of rows) {
+        const split = items.findIndex(item => item.x > gutter);
+        if (split === -1) continue;
+        if (isSentenceLine(items.slice(0, split).map(item => item.str).join(' '))) leftSentences++;
+        if (isSentenceLine(items.slice(split).map(item => item.str).join(' '))) rightSentences++;
+        if (leftSentences >= 2 && rightSentences >= 2) return true;
+    }
+    return false;
 }
 
 export function estimateTableLikelihood(items) {
@@ -266,10 +297,10 @@ export function detectTables(items, viewport = null, allowSpreadPartition = true
         const grid = mappedRows.map(row => row.cells);
         const populated = grid.flat().map(value => value.trim()).filter(Boolean);
         const numericRatio = populated.filter(value => /(?:^|\s)[+-]?(?:\d+[.,]?\d*|\d*\.\d+)%?(?:\s|$)/.test(value)).length / Math.max(1, populated.length);
-        const sideBySideProse = tableAnchors.length === 2 && [0, 1].every(column => grid.filter(row => {
-            const text = row[column].trim();
-            return /[.!?。！？]["'”’)]?$/u.test(text) && text.split(/\s+/).length >= 4;
-        }).length >= 2) && populated.filter(value => NATIVE_NUMBER.test(value) && /\p{Nd}/u.test(value)).length < populated.length * 0.2;
+        const sideBySideProse = populated.filter(value => NATIVE_NUMBER.test(value) && /\p{Nd}/u.test(value)).length < populated.length * 0.2
+            && (tableAnchors.length === 2
+                ? [0, 1].every(column => grid.filter(row => isSentenceLine(row[column])).length >= 2)
+                : hasTwoProseLanes(tableRows));
         const alignedRowRatio = mappedRows.filter(row => row.filledColumns.size >= 2).length / Math.max(1, mappedRows.length);
         const tocRowRatio = grid.filter(row => {
             const joined = row.join(' ').replace(/\s+/g, ' ').trim();

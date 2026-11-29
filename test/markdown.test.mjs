@@ -11,7 +11,13 @@ import { temporaryConfig } from './helpers.mjs';
 
 test('Markdown escaping is context-specific and full export identity ignores compact preview settings', () => {
     const base = { id: 'block:1:1', page: 1 };
-    assert.ok(!serializeElementMarkdown({ ...base, type: 'block', role: 'text', text: '<script>x</script> ![x](file:///c:/secret)' }).includes('<script>'));
+    const prose = text => serializeElementMarkdown({ ...base, type: 'block', role: 'text', text }).split('\n').at(-1);
+    assert.ok(!prose('<script>x</script> ![x](file:///c:/secret)').includes('<script>'));
+    assert.ok(prose('![x](file:///c:/secret)').includes('!\\[x\\]'));
+    assert.equal(prose('-2.50 was the year-over-year difference.'), '-2.50 was the year-over-year difference.');
+    assert.equal(prose('12. Literal text.'), '12\\. Literal text.');
+    assert.equal(prose('---'), '\\---');
+    assert.equal(prose('- Draft'), '\\- Draft');
     const link = serializeElementMarkdown({ ...base, type: 'link', text: 'unsafe', url: 'javascript:alert(1)', destination: null });
     assert.ok(!link.includes('javascript:'));
     const code = serializeElementMarkdown({ ...base, type: 'block', role: 'code', text: '```\nvalue\n```', codeLanguage: 'js' });

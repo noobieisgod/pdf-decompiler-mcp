@@ -314,6 +314,32 @@ test('native contents leaders and two-column prose keep their text and order', (
     assert.deepEqual(blocks.flatMap(block => block.spans).map(item => item.str).sort(), prose.map(item => item.str).sort());
 });
 
+test('inline style fragments do not create columns in side-by-side prose', () => {
+    const viewport = { width: 600, height: 600 };
+    const phrases = [
+        ['The shelter holds 24', 'emergency cots.', 'Check the building', 'before 18 hours.'],
+        ['The new entry code', 'is 500.', 'Report any missing', 'furniture to staff.'],
+        ['Store all blankets', 'on shelves.', 'The evening shift', 'begins at 16 hours.'],
+        ['Ask the duty manager', 'for a key.', 'Check each entrance', 'for loose hinges.'],
+        ['Inform the next shift', 'of any changes.', 'Only staff may lock', 'the rear door.'],
+    ];
+    const items = phrases.flatMap((row, index) => {
+        const yTop = 56 + index * 40;
+        const xs = [48, 52 + row[0].length * 4, 330, 334 + row[2].length * 4];
+        return row.map((str, column) => {
+            const x = xs[column];
+            const w = str.length * 4;
+            return { str, x, yTop, w, h: 10, bbox: { x, y: yTop, width: w, height: 10 } };
+        });
+    });
+    const detected = detectTables(items, viewport);
+    assert.deepEqual(detected.tables, []);
+    const { blocks } = buildTextBlocks(detected.nonTableItems, viewport);
+    assert.match(blocks[4].text, /Inform the next shift/);
+    assert.match(blocks[5].text, /Check the building/);
+    assert.ok(blocks.every(block => block.bbox?.width > 0));
+});
+
 test('banded native tables preserve grouped headers, signed cells and external notes', async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'off' });
     const source = path.join(root, 'transport.pdf');

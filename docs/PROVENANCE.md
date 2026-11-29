@@ -23,6 +23,8 @@ The native table work reviewed how jztan/pdf-mcp combines ruled and text-aligned
 
 Marker retries detected tables at higher resolution. MinerU Basic crops and orients table regions before recognizing and assigning their words. LiteParse passes physical DPI into Tesseract. Decompiler uses those techniques to guide its own bounded raster retries and validation of recognized table geometry. The changes use existing dependencies and include no upstream source or model weights. [Marker 2.2.1 table processor](https://github.com/datalab-to/marker/blob/32c374bfa01fb74e7ded42fa09f80f1a3e7f8a29/marker/processors/table.py), [MinerU 4.2.3 wheel, `backend/analysis/pdf/tables.py`](https://pypi.org/project/mineru/4.2.3/#files), [LiteParse 2.21.3 Tesseract backend](https://github.com/run-llama/liteparse/blob/95f4633a7e0693b3f4859db16ed4110ed8eb4310/crates/liteparse/src/ocr/tesseract.rs)
 
+LiteParse compares intra-span gaps with ordinary word spacing before using them as table boundaries. Decompiler independently checks whether styled prose fragments form two physical lanes separated by one persistent gutter. This keeps each lane's original text spans and coordinates in the reading-order pipeline. [LiteParse 2.21.3 table source](https://github.com/run-llama/liteparse/blob/95f4633a7e0693b3f4859db16ed4110ed8eb4310/crates/liteparse/src/markdown_layout/tables.rs)
+
 ## v3.1 ownership and source distribution
 
 On 2026-11-28, the repository owner confirmed ownership or relicensing authority for all pre-3.0 project source. The competitor evaluation used observed behavior and benchmarks, with project changes implemented independently.
