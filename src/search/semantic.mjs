@@ -77,6 +77,7 @@ export async function searchSemantic(index, query, embedder, options = {}) {
             type: document.type,
             readingOrder: document.readingOrder,
             score: dot(queryEmbedding, document.embedding),
+            matchedTerms: [],
             snippet: document.text.slice(0, options.snippetChars || 500),
             citation: document.citation,
         }))
