@@ -50,3 +50,33 @@ node scripts/inspect-public-predictions.mjs /path/to/benchmark-pdfs sample.json
 The sample is a JSON array of up to 32 records with `pdf` (relative filename), `page` (one-based), and optional `cohort` and `baselineBytes`. Set `PDF_DECOMPILER_OCR_LANGUAGES` and `TESSDATA_PREFIX` to the verified baseline values. The inspector reports routing, visual signals, OCR rejection reasons, and canonical element counts. Output contains metadata and counts only.
 
 Follow-up experiments separated [paragraph acceptance from recognition quality](OCR-EXPERIMENTS.md) on frozen subsets and independently generated controls. Routing changes and the single memory-limit page still need focused investigations with the same resource caps. Release and competitive retrieval claims remain unvalidated.
+
+## Independent full olmOCR-Bench retest (`ca47069`, extraction revision 33)
+
+An independent full 1,403-page Windows olmOCR-Bench retest evaluated commit `ca47069` (`EXTRACTION_REVISION = 33`, `MARKDOWN_SERIALIZER_REVISION = 3`, `BM25_SEARCH_REVISION = 4`, using the exact original baseline benchmark configuration with default Tesseract `eng` and cache mode `none`). All 1,403 predictions were verified against their recorded SHA-256 hashes and byte counts. This retest covers **extraction revision 33** (`ca47069`); subsequent hardening in `f2653b9` (`EXTRACTION_REVISION = 34`, adding bounded vector caps, scanned-spread OCR gutter guarding, and oversized-page render scaling) has not yet been re-benchmarked on the full 1,403-page suite.
+
+| Metric / Split | Baseline (`4d342e4`, rev 30) | Retest (`ca47069`, rev 33) | Delta |
+| --- | ---: | ---: | ---: |
+| **Overall olmOCR-Bench** | **26.0% ± 0.9 pp** | **38.5% ± 1.0 pp** | **+12.5 pp** |
+| `multi_column` | 14.3% | **54.8%** | +40.5 pp |
+| `long_tiny_text` | 12.7% | **52.3%** | +39.6 pp |
+| `tables` | 29.7% | **54.9%** | +25.2 pp |
+| `headers_footers` | 42.2% | 35.1% | -7.1 pp |
+| `old_scans` (historical scans) | 17.9% | 17.9% | 0.0 pp |
+| `arxiv_math` | 0.4% | 0.5% | +0.1 pp |
+| `old_scans_math` | 0.0% | 0.0% | 0.0 pp |
+| Empty predictions (of 1,403) | 128 | **102** | -26 |
+| Failed checks | 6,237 | **5,468** | -769 |
+| Parser errors | 0 | **0** | 0 |
+| Summed extraction time | 1,528.66 s | 2,051.37 s | +522.71 s (+34.2%) |
+| Median page latency | 413.73 ms | 737.42 ms | +323.69 ms (+78.2%) |
+| Peak sampled process-tree RSS | 1,219,796,992 B | **1,137,737,728 B** | -82.1 MB (-6.7%) |
+
+Key observations from the independent retest:
+
+- **Native layout and table gains generalized cleanly to the full benchmark:** `multi_column` (+40.5 pp), `long_tiny_text` (+39.6 pp), and `tables` (+25.2 pp) drove the `+12.5 pp` overall jump while reducing empty predictions (`128 -> 102`) and peak sampled RSS (`-82.1 MB`) with zero parser errors.
+- **Remaining accuracy ceilings are OCR- and formula-bound:** `old_scans` (`17.9%`), `old_scans_math` (`0.0%`), and `arxiv_math` (`0.5%`) confirm that modern local OCR (Priority A) and formula/math handling dominate the remaining olmOCR gap.
+- **Controlled paired latency profiling (`4d342e4` vs `ca47069` vs `f2653b9`):** A same-machine sequential paired profile across 30 representative olmOCR-Bench single-page PDFs (`10` `arxiv_math`, `5` `headers_footers`, `5` `multi_column`, `5` `tables`, `5` `long_tiny_text`) measured both pure in-process extraction (`extractPageContent`) and full production subprocess extraction (`runExtractionSubprocess`):
+  - **Subprocess end-to-end (`runExtractionSubprocess`):** `4d342e4` median `549.1 ms` (sum `25.34 s`) -> `ca47069` median `558.8 ms` (sum `25.72 s`, `+1.5%`) -> `f2653b9` median `547.8 ms` (sum `25.35 s`, `+0.03%`).
+  - **In-process extraction (`extractPageContent`):** `4d342e4` median `54.1 ms` (sum `11.03 s`) -> `ca47069` median `76.1 ms` (sum `11.31 s`, `+2.5%`) -> `f2653b9` median `75.2 ms` (sum `11.62 s`). Phase instrumentation on `f2653b9` shows `XY-Cut++` layout (`1.2 ms` median), `withMupdfPageVectors` (`6.3 ms` median), `extractVectorTables` (`0.1 ms` median), and `buildCanonicalModel` (`1 ms` median), while fresh Windows subprocess startup (Node + `pdfjs-dist` + `mupdf` WASM cold import) accounts for `~481 ms` median per single-page PDF.
+  - **Conclusion:** The genuine algorithmic cost of rev 32-34 layout and vector-table reconstruction is only `~10-21 ms/page` in-process and `<1.5%` of end-to-end single-page subprocess wall time (`0%` regression in `f2653b9` vs `4d342e4`). The `413.73 ms -> 737.42 ms` difference between separate full-suite runs is dominated by cross-run host/process-spawn scheduling variance rather than a native extraction bottleneck. No accuracy- or isolation-weakening shortcuts were introduced.

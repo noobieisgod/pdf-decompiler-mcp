@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { detectTesseract } from '../extract/ocr.mjs';
+import { detectRapidOcr } from '../extract/ocr-rapidocr.mjs';
 import { classifyParserFailure, parserErrorPayload } from './parser-errors.mjs';
 import { readPdfFromStdin } from './worker-input.mjs';
 
@@ -30,7 +31,16 @@ process.once('unhandledRejection', error => { void fail(error); });
 
 async function main() {
     const options = JSON.parse(optionsJson);
-    if (options.ocrPolicy === 'required' && !detectTesseract()) throw new Error('Tesseract is required by the OCR policy but is not available on PATH');
+    const ocrEngine = options.ocrEngine || 'tesseract';
+    if (options.ocrPolicy === 'required') {
+        if (ocrEngine === 'rapidocr') {
+            if (!detectRapidOcr(options.rapidocrPython)) {
+                throw new Error('RapidOCR offline runtime is required by the OCR policy but is not available');
+            }
+        } else if (!detectTesseract()) {
+            throw new Error('Tesseract is required by the OCR policy but is not available on PATH');
+        }
+    }
     const bytes = readPdfFromStdin(options.inputBytes);
     const { extractPageContent } = await import('../extract/document.mjs');
     const result = await extractPageContent(bytes, options.pages, options.maxImageDim, {
@@ -38,6 +48,9 @@ async function main() {
         maxOcrRetryDim: options.maxOcrRetryDim,
         timeBudgetMs: options.timeBudgetMs,
         ocrPolicy: options.ocrPolicy,
+        ocrEngine,
+        rapidocrPython: options.rapidocrPython,
+        ocrThreads: options.ocrThreads,
         ocrLanguages: options.ocrLanguages,
         maxDecompressedBytes: options.maxDecompressedBytes,
     });

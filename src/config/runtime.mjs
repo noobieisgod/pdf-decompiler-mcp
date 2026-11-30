@@ -48,6 +48,13 @@ export function loadConfig(overrides = {}) {
     }
     const ocrPolicy = overrides.ocrPolicy || env.PDF_DECOMPILER_OCR_POLICY || 'auto';
     if (!['auto', 'off', 'required'].includes(ocrPolicy)) throw new Error('ocrPolicy must be auto, off, or required');
+    const ocrEngine = overrides.ocrEngine || env.PDF_DECOMPILER_OCR_ENGINE || 'tesseract';
+    if (!['tesseract', 'rapidocr'].includes(ocrEngine)) throw new Error('ocrEngine must be tesseract or rapidocr');
+    const rapidocrPython = overrides.rapidocrPython !== undefined ? overrides.rapidocrPython : (env.PDF_DECOMPILER_RAPIDOCR_PYTHON || null);
+    if (rapidocrPython !== null && (typeof rapidocrPython !== 'string' || !rapidocrPython.trim())) {
+        throw new Error('rapidocrPython must be a non-empty executable path when provided.');
+    }
+    const ocrThreads = Math.floor(boundedNumber(overrides.ocrThreads ?? env.PDF_DECOMPILER_OCR_THREADS, 'ocrThreads', 2, 4));
     const ocrLanguages = overrides.ocrLanguages ?? env.PDF_DECOMPILER_OCR_LANGUAGES ?? 'eng';
     if (typeof ocrLanguages !== 'string' || !/^[a-z][a-z0-9_]{1,31}(?:\+[a-z][a-z0-9_]{1,31}){0,7}$/.test(ocrLanguages)) {
         throw new Error('OCR languages must be one to eight Tesseract language codes joined with +.');
@@ -56,6 +63,9 @@ export function loadConfig(overrides = {}) {
         schemaVersion: '3.0.0',
         extractorVersion: pkg.version,
         ocrPolicy,
+        ocrEngine,
+        rapidocrPython: rapidocrPython ? rapidocrPython.trim() : null,
+        ocrThreads,
         ocrLanguages,
         allowRoots: overrides.allowRoots ?? parseJsonArray(env.PDF_DECOMPILER_ALLOW_ROOTS_JSON, 'PDF_DECOMPILER_ALLOW_ROOTS_JSON'),
         denyRoots: overrides.denyRoots ?? parseJsonArray(env.PDF_DECOMPILER_DENY_ROOTS_JSON, 'PDF_DECOMPILER_DENY_ROOTS_JSON'),

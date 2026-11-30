@@ -273,6 +273,8 @@ function buildTextChunks(row, medH, gapFactor = 0.78) {
 function isProseLikeCell(text) {
     const trimmed = text.trim();
     if (!trimmed) return false;
+    const cjkCount = (trimmed.match(/[\u3400-\u9fff\uf900-\ufaff]/gu) ?? []).length;
+    if (cjkCount >= 18 && /[，。；：、]/u.test(trimmed)) return true;
     const words = trimmed.split(/\s+/);
     if (words.length < 5) return false;
     const lowerWords = words.filter(w => /[a-z\u00e0-\u024f]/u.test(w)).length;
@@ -523,7 +525,27 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
                         }).filter(c => c >= 0 && c < nCols));
                         return colsHit.size >= 2;
                     });
-                    if (multiColRows.length >= 2) {
+                    const denseMultiCol = multiColRows.length >= 2
+                        && (visualRows.length < 4 || multiColRows.length / visualRows.length >= 0.60);
+                    let hasWrappedCell = false;
+                    if (denseMultiCol && visualRows.length >= 4) {
+                        const colLines = Array.from({ length: nCols }, () => []);
+                        for (const vr of visualRows) {
+                            const perCol = new Map();
+                            for (const it of vr) {
+                                const c = upperBoundIndex(xs, it.x + (it.w || 0) / 2);
+                                if (c >= 0 && c < nCols) {
+                                    if (!perCol.has(c)) perCol.set(c, []);
+                                    perCol.get(c).push(it);
+                                }
+                            }
+                            for (const [c, itemsInCol] of perCol) {
+                                colLines[c].push(formatCellText(itemsInCol, medH));
+                            }
+                        }
+                        hasWrappedCell = colLines.some(vals => columnLooksLikeWrappedProse(vals));
+                    }
+                    if (denseMultiCol && !hasWrappedCell) {
                         for (let k = 1; k < visualRows.length; k += 1) {
                             const prevMaxY = Math.max(...visualRows[k - 1].map(i => i.yTop + (i.h || medH)));
                             const nextMinY = Math.min(...visualRows[k].map(i => i.yTop));
@@ -664,7 +686,28 @@ function bandLooksLikeCaptionOrProseSeparator(bandItems, medH) {
     const vRows = groupVisualRows(bandItems, medH);
     if (!vRows.length) return false;
     const text = formatCellText(bandItems, medH);
-    return /^(?:Table|Tab\.?)\s+\d+/i.test(text) && vRows.length <= 3;
+    if (/^(?:Table|Tab\.?|表)\s*\d+/i.test(text) && vRows.length <= 4) return true;
+    // Long prose blocks between a table's bottom rule and a page header/footer rule
+    // (single- or multi-column paragraphs with few/no numeric cells) are prose separators.
+    if (vRows.length >= 6) {
+        let proseChunks = 0;
+        let numericChunks = 0;
+        let totalChunks = 0;
+        for (const vr of vRows) {
+            const chunks = buildTextChunks(vr, medH, 0.72);
+            for (const ch of chunks) {
+                const t = formatCellText(ch.items, medH);
+                if (!t) continue;
+                totalChunks += 1;
+                if (isProseLikeCell(t)) proseChunks += 1;
+                if (isNumericCell(t)) numericChunks += 1;
+            }
+        }
+        if (totalChunks >= 6 && numericChunks / totalChunks < 0.12 && proseChunks / totalChunks >= 0.55) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, remainingTableBudget) {

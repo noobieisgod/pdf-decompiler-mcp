@@ -1,6 +1,9 @@
 import { unionBBoxes } from '../model/geometry.mjs';
 import { OCR_LOW_CONFIDENCE_THRESHOLD, OCR_MIN_MEAN_CONFIDENCE } from '../config/constants.mjs';
 import { joinOcrWords, ocrTextLooksGood, runTesseractOcr } from './ocr.mjs';
+import { extractRasterRuleVectors } from './raster-rules.mjs';
+import { normalizeTableRows } from './tables.mjs';
+import { extractVectorTables } from './vector-table.mjs';
 import { createCanvas, fillCanvasWhite } from '../pdf/canvas.mjs';
 
 const MAX_RULES = 64;
@@ -373,6 +376,53 @@ export function extractScannedTables(canvas, geometry, ocr, refined = null) {
             tables.push(result.table);
             result.used.forEach(word => used.add(word));
             if (result.table.headerRows && !result.table.lowConfidence) reliableWords += result.used.length;
+        }
+    }
+    // Fallback to generalized raster-rule lattice/booktabs reconstruction when
+    // strict full-grid and financial heuristics find no tables on an accepted OCR page.
+    if (!tables.length && ocr.ok) {
+        const restWords = remaining();
+        if (restWords.length >= 4) {
+            const vectors = extractRasterRuleVectors(canvas, geometry);
+            if (vectors.length >= 2) {
+                const wordItems = restWords.map(word => ({
+                    str: word.text,
+                    x: word.bbox.x,
+                    yTop: word.bbox.y,
+                    w: word.bbox.width,
+                    h: word.bbox.height,
+                    bbox: word.bbox,
+                    _ocrWord: word,
+                }));
+                let vecResult = null;
+                try {
+                    vecResult = extractVectorTables(vectors, wordItems, { width: geometry.pageWidth, height: geometry.pageHeight, rotation: 0 });
+                } catch {
+                    vecResult = null;
+                }
+                if (vecResult?.tables?.length) {
+                    const nonTableSet = new Set(vecResult.nonTableItems);
+                    const consumedItems = wordItems.filter(item => !nonTableSet.has(item));
+                    for (const item of consumedItems) used.add(item._ocrWord);
+                    for (const vt of vecResult.tables) {
+                        const tb = vt.bbox;
+                        const tableWords = (tb
+                            ? consumedItems.filter(item => {
+                                const cx = item.x + item.w / 2;
+                                const cy = item.yTop + item.h / 2;
+                                return cx >= tb.x - 4 && cx <= tb.x + tb.width + 4 && cy >= tb.y - 4 && cy <= tb.y + tb.height + 4;
+                            })
+                            : consumedItems).map(item => item._ocrWord);
+                        tables.push({
+                            bbox: vt.bbox,
+                            rows: normalizeTableRows(vt.rows),
+                            cells: vt.cells || null,
+                            headerRows: vt.headerRows,
+                            lowConfidence: hasUncertainNumber(tableWords),
+                        });
+                    }
+                }
+            }
         }
     }
     // Reconsider prose rejection only when reliable, headed tables account for most OCR words.

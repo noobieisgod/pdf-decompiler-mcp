@@ -3,7 +3,7 @@ import { normalizeBBox, unionBBoxes } from './geometry.mjs';
 
 export const SCHEMA_VERSION = '3.0.0';
 export const CANONICAL_FORMAT_VERSION = 4;
-export const EXTRACTION_REVISION = 34;
+export const EXTRACTION_REVISION = 35;
 
 function cleanText(text) {
     return String(text ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
@@ -101,7 +101,8 @@ export function extractionFingerprint(config, dependencyFingerprint) {
         extraction: {
             maxPages: config.maxPages,
             ocrPolicy: config.ocrPolicy,
-            ...(config.ocrPolicy !== 'off' && config.ocrLanguages && config.ocrLanguages !== 'eng' ? { ocrLanguages: config.ocrLanguages } : {}),
+            ...(config.ocrPolicy !== 'off' && config.ocrEngine && config.ocrEngine !== 'tesseract' ? { ocrEngine: config.ocrEngine } : {}),
+            ...(config.ocrPolicy !== 'off' && (!config.ocrEngine || config.ocrEngine === 'tesseract') && config.ocrLanguages && config.ocrLanguages !== 'eng' ? { ocrLanguages: config.ocrLanguages } : {}),
             imagePolicy: 'png-text-jpeg-photo-0.75',
             backend: 'hybrid-mupdf-pdfjs',
         },

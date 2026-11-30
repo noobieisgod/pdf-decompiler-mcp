@@ -78,5 +78,37 @@ A follow-up worst-case audit of `src/extract/vector-lattice-tables.mjs` and `src
 ## Open limitations
 
 - Purely borderless native tables without vector rules still rely on `detectTables`.
-- Scanned / raster tables (including the majority of unmatched OmniDocBench table segments) remain gated by OCR recognition quality (Priority A) and scanned-table reconstruction (`src/extract/ocr-tables.mjs`).
-- Full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 re-runs have not yet been executed on revision 33; subset gains do not constitute full-benchmark claims.
+- Full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 re-runs have not yet been executed on revision 35; subset gains do not constitute full-benchmark claims (an independent full olmOCR-Bench retest of `ca47069` rev 33 verified `tables` `29.7% -> 54.9%`, `+25.2 pp`; see [Extraction baseline](EXTRACTION-BASELINE.md)).
+
+## Scanned-Table Reconstruction (`EXTRACTION_REVISION = 35`)
+
+### Diagnosis of the OmniDocBench baseline table gap
+
+On the baseline OmniDocBench v1.6 run (`4d342e4`), `608 / 665` table segments (`91.4%`) had no predicted table (`table TEDS = 4.08%`). Auditing `src/extract/ocr-tables.mjs` showed two structural bottlenecks:
+
+1. `findGrids` required strictly closed rectangular black-only grids (`>= 3` horizontal and `>= 3` vertical rules, `R+G+B < 384`, zero scan-noise gap tolerance), missing horizontal-only booktabs/three-line scanned tables, medium-gray or colored rules, and slightly speckled scans.
+2. `readFinancialTables` only matched narrow right-aligned financial statements (`>= 4` rows, `>= 3` right-aligned numeric columns).
+
+### Architecture: Bounded Raster Rule Extraction + Shared Lattice/Booktabs Engine
+
+- **`src/extract/raster-rules.mjs`:** Pure-JS `O(W·H)` bounded raster rule extractor (`RASTER_RULE_LIMITS`: `maxPixels = 12,000,000`, `maxVectors = 2,048`, `maxRawRunsPerAxis = 4,096`; `~34–58 ms` on an 1,800px scan). Detects thin dark, medium-gray, and colored horizontal/vertical rules with up to 2 px speckle tolerance and dual-sided background-contrast guards (`max(before, after) >= 0.70`, `avg >= 0.50`) so dark banners, photos, and text strokes do not emit rules.
+- **Shared reconstruction & rev 35 refinements (`src/extract/vector-lattice-tables.mjs`):** Feeds raster rule vectors and OCR text boxes directly into `extractVectorTables`, refined with (a) a wrapped multi-line cell guard in lattice tall-band subdivision (requiring `>= 60%` multi-column visual rows and rejecting wrapped-prose columns) and (b) a multilingual prose-band separator in `bandLooksLikeCaptionOrProseSeparator` (supporting Chinese `表` captions and separating long English/CJK body prose bands between a table's bottom rule and a page header/footer rule).
+- **Wired for both engines:** `extractRapidOcrTables` (`src/extract/ocr-rapidocr.mjs`) runs automatically on accepted raster pages in `ocrEngine: 'rapidocr'`, and `extractScannedTables` (`src/extract/ocr-tables.mjs`) uses the same raster-rule lattice/booktabs fallback when default Tesseract's strict full-grid and financial heuristics find zero tables. Every scanned table checks consumed numeric spans for confidence `< 90%` and sets `lowConfidence: true` (`ocr_table_numeric_uncertainty`), while preserving all non-table text in `blocks`.
+
+### Controlled DEV & Blind Held-Out Evaluation (OmniDocBench Scanned Tables)
+
+Stratified hash-sorted splits were constructed from `OmniDocBench.json` across `research_report`, `academic_literature`, `book`, `exam_paper`, `colorful_textbook`, and `PPT2PDF` (`artifacts/table-scan-eval/dev-tables-15.json`: 15 pages / 16 GT tables; blind `heldout-tables-15.json`: 15 unseen pages / 18 GT tables; `neg-prose-10.json`: 10 scanned pages with 0 GT tables):
+
+| Split & Mode | Matched GT Tables | Pred Tables | Mean Struct Sim | Mean Content Sim | Mean Aligned Grid Sim | Mean Num F1 | Neg-Prose FP Pages |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DEV-15: Raster-ruled + RapidOCR (Arm 1, initial) | 12 / 16 (75.0%) | 15 | 0.631 | 0.640 | 0.474 | 0.549 | **0 / 10** |
+| DEV-15: Raster-ruled + borderless `detectTables` (Arm 2 — **rejected**) | 13 / 16 (81.2%) | 16 | 0.694 | 0.683 | 0.522 | 0.610 | **7 / 10 (rejected)** |
+| DEV-15: Refined raster-ruled + RapidOCR (rev 35) | **13 / 16 (81.2%)** | 16 | **0.712** | **0.724** | **0.530** | **0.612** | **0 / 10** |
+| **Blind HELDOUT-15: Production `DocumentManager` Tesseract (rev 35)** | **10 / 18 (55.6%)** | **10** | 0.443 | 0.351 | 0.215 | 0.356 | — |
+| **Blind HELDOUT-15: Production `DocumentManager` RapidOCR (rev 35)** | **9 / 18 (50.0%)** | **9** | **0.468** | **0.467** | **0.403** | **0.474** | **0 / 10** |
+
+Key takeaways:
+
+- **Rejected approach:** Applying borderless native `detectTables` directly to scanned OCR lines caused `7/10` false-positive pages on `neg-prose-10.json` (multi-column magazines/newspapers/exams) and was rejected.
+- **High precision & blind generalization:** Raster-ruled reconstruction achieved **100% table precision** on blind `heldout-tables-15.json` (`9/9` predicted matched for RapidOCR, `10/10` for Tesseract) and **`0/10` false-positive pages** on scanned prose negative controls. Pairing raster rules with RapidOCR nearly doubled cell-aligned grid similarity (`0.403` vs `0.215`) and improved numeric F1 (`0.474` vs `0.356`) over Tesseract on the exact same blind held-out pages.
+- **Remaining gap:** Purely borderless (`wireless_line`) scanned tables and low-contrast gradient/PPT tables remain uncovered until a precision-guarded borderless scanned-table detector or lightweight neural table-structure option is evaluated.

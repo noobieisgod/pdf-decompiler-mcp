@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { loadConfig } from './config/runtime.mjs';
 import { missingTesseractLanguages } from './extract/ocr.mjs';
+import { detectRapidOcr } from './extract/ocr-rapidocr.mjs';
 import { DocumentManager } from './runtime/document-manager.mjs';
 import { createServer } from './server/create-server.mjs';
 import { TimedTransport } from './runtime/timing.mjs';
@@ -26,6 +27,15 @@ export function parseArgs(args) {
         } else if (option === '--ocr-languages') {
             if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-languages requires Tesseract language codes');
             overrides.ocrLanguages = args[++index];
+        } else if (option === '--ocr-engine') {
+            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-engine requires tesseract or rapidocr');
+            overrides.ocrEngine = args[++index];
+        } else if (option === '--rapidocr-python') {
+            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--rapidocr-python requires a Python executable path');
+            overrides.rapidocrPython = args[++index];
+        } else if (option === '--ocr-threads') {
+            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-threads requires an integer between 1 and 4');
+            overrides.ocrThreads = Number(args[++index]);
         } else if (option === '--unrestricted-local-access') {
             overrides.unrestrictedLocalAccess = true;
         } else if (option === '--allow-unc') {
@@ -89,14 +99,27 @@ export async function runDoctor(overrides = {}) {
     } finally {
         await manager?.close().catch(() => {});
     }
-    const missing = config.ocrPolicy === 'off' ? [] : missingTesseractLanguages(config.ocrLanguages);
-    checks.push({
-        name: 'ocr',
-        status: missing.length ? 'warn' : 'pass',
-        detail: config.ocrPolicy === 'off' ? 'OCR is disabled' : missing.length
-            ? `Tesseract language data unavailable: ${missing.join(', ')}`
-            : `Tesseract data available for ${config.ocrLanguages}`,
-    });
+    if (config.ocrPolicy === 'off') {
+        checks.push({ name: 'ocr', status: 'pass', detail: 'OCR is disabled' });
+    } else if (config.ocrEngine === 'rapidocr') {
+        const available = detectRapidOcr(config.rapidocrPython);
+        checks.push({
+            name: 'ocr',
+            status: available ? 'pass' : 'warn',
+            detail: available
+                ? `RapidOCR offline ONNX runtime available (threads=${config.ocrThreads})`
+                : 'RapidOCR offline ONNX runtime unavailable; configure PDF_DECOMPILER_RAPIDOCR_PYTHON or switch to tesseract',
+        });
+    } else {
+        const missing = missingTesseractLanguages(config.ocrLanguages);
+        checks.push({
+            name: 'ocr',
+            status: missing.length ? 'warn' : 'pass',
+            detail: missing.length
+                ? `Tesseract language data unavailable: ${missing.join(', ')}`
+                : `Tesseract data available for ${config.ocrLanguages}`,
+        });
+    }
     return { name: pkg.name, version: pkg.version, ready: !checks.some(check => check.status === 'fail'), checks };
 }
 

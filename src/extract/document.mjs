@@ -14,6 +14,7 @@ import {
 import { openDocumentBackend } from '../backend/document-backend.mjs';
 import { collectHFKeyPages, collectHFSamples } from './headers-footers.mjs';
 import { hashMatchScore } from './images.mjs';
+import { createRapidOcrSession } from './ocr-rapidocr.mjs';
 import { buildPageErrorResult, processOnePage } from './page-processor.mjs';
 
 function ratioDelta(a, b) {
@@ -437,62 +438,76 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
     let hfHasPageNums = false;
     const rawPageResults = [];
     let decompressedBytes = 0;
+    const ocrEngine = options.ocrEngine || 'tesseract';
+    const rapidOcrSession = options.ocrPolicy !== 'off' && ocrEngine === 'rapidocr'
+        ? createRapidOcrSession({
+            pythonExecutable: options.rapidocrPython ?? null,
+            threads: options.ocrThreads ?? 2,
+        })
+        : null;
     const processUntil = timedOut && nextPage != null ? pageNums.indexOf(nextPage) : pageNums.length;
-    for (let idx = 0; idx < processUntil; idx += PAGE_PROCESS_CHUNK_SIZE) {
-        if (Date.now() - extractionStartMs > timeBudgetMs && rawPageResults.length > 0) {
-            timedOut = true;
-            nextPage = pageNums[idx] ?? null;
-            break;
-        }
-        const chunkPageNums = pageNums.slice(idx, Math.min(idx + PAGE_PROCESS_CHUNK_SIZE, processUntil));
-        const chunk = await Promise.all(chunkPageNums.map(pageNum => {
-            const cached = reusablePages.get(pageNum);
-            reusablePages.delete(pageNum);
-            return cached ?? tryLoadPageData(documentBackend, pageNum);
-        }));
-        debugTiming('extract:process-load', `pages=${chunkPageNums.join(',')}`, `${Date.now() - startedAt}ms`);
-        if (hfPositions.size > 0) {
-            for (const pageData of chunk) {
+    try {
+        for (let idx = 0; idx < processUntil; idx += PAGE_PROCESS_CHUNK_SIZE) {
+            if (Date.now() - extractionStartMs > timeBudgetMs && rawPageResults.length > 0) {
+                timedOut = true;
+                nextPage = pageNums[idx] ?? null;
+                break;
+            }
+            const chunkPageNums = pageNums.slice(idx, Math.min(idx + PAGE_PROCESS_CHUNK_SIZE, processUntil));
+            const chunk = await Promise.all(chunkPageNums.map(pageNum => {
+                const cached = reusablePages.get(pageNum);
+                reusablePages.delete(pageNum);
+                return cached ?? tryLoadPageData(documentBackend, pageNum);
+            }));
+            debugTiming('extract:process-load', `pages=${chunkPageNums.join(',')}`, `${Date.now() - startedAt}ms`);
+            if (hfPositions.size > 0) {
+                for (const pageData of chunk) {
+                    if (pageData.error) {
+                        continue;
+                    }
+                    if (collectHFSamples(pageData.rawItems, pageData.pageHeight, hfPositions, hfHeaderSamples, hfFooterSamples)) {
+                        hfHasPageNums = true;
+                    }
+                }
+            }
+            const remainingBudgetMs = timeBudgetMs - (Date.now() - extractionStartMs);
+            const budgetStillAvailable = remainingBudgetMs > 0;
+            const pageOptions = {
+                allowImageRendering: true,
+                allowOcr: budgetStillAvailable && options.ocrPolicy !== 'off',
+                maxOcrRetryDim: options.maxOcrRetryDim,
+                allowVisualFallback: false,
+                ocrPolicy: options.ocrPolicy || 'auto',
+                ocrEngine,
+                rapidocrPython: options.rapidocrPython ?? null,
+                rapidOcrSession,
+                ocrLanguages: options.ocrLanguages,
+            };
+            const chunkResults = await Promise.all(chunk.map(async (pageData) => {
                 if (pageData.error) {
-                    continue;
+                    return buildLoadErrorResult(pageData.pageNum, pageData.error);
                 }
-                if (collectHFSamples(pageData.rawItems, pageData.pageHeight, hfPositions, hfHeaderSamples, hfFooterSamples)) {
-                    hfHasPageNums = true;
+                try {
+                    return await processOnePage(pageData, hfPositions, maxImageDim, pageOptions);
+                } catch (err) {
+                    return buildPageErrorResult(pageData, err);
                 }
+            }));
+            debugTiming('extract:process-done', `pages=${chunkPageNums.join(',')}`, `${Date.now() - startedAt}ms`);
+            rawPageResults.push(...chunkResults);
+            decompressedBytes += Buffer.byteLength(JSON.stringify(chunkResults));
+            if (decompressedBytes > (options.maxDecompressedBytes ?? 512 * 1024 * 1024)) {
+                await documentBackend.destroy();
+                throw new Error(`Decompressed page output exceeded limit ${options.maxDecompressedBytes ?? 512 * 1024 * 1024}`);
+            }
+            if (Date.now() - extractionStartMs > timeBudgetMs && idx + PAGE_PROCESS_CHUNK_SIZE < processUntil) {
+                timedOut = true;
+                nextPage = pageNums[idx + PAGE_PROCESS_CHUNK_SIZE] ?? null;
+                break;
             }
         }
-        const remainingBudgetMs = timeBudgetMs - (Date.now() - extractionStartMs);
-        const budgetStillAvailable = remainingBudgetMs > 0;
-        const pageOptions = {
-            allowImageRendering: true,
-            allowOcr: budgetStillAvailable && options.ocrPolicy !== 'off',
-            maxOcrRetryDim: options.maxOcrRetryDim,
-            allowVisualFallback: false,
-            ocrPolicy: options.ocrPolicy || 'auto',
-            ocrLanguages: options.ocrLanguages,
-        };
-        const chunkResults = await Promise.all(chunk.map(async (pageData) => {
-            if (pageData.error) {
-                return buildLoadErrorResult(pageData.pageNum, pageData.error);
-            }
-            try {
-                return await processOnePage(pageData, hfPositions, maxImageDim, pageOptions);
-            } catch (err) {
-                return buildPageErrorResult(pageData, err);
-            }
-        }));
-        debugTiming('extract:process-done', `pages=${chunkPageNums.join(',')}`, `${Date.now() - startedAt}ms`);
-        rawPageResults.push(...chunkResults);
-        decompressedBytes += Buffer.byteLength(JSON.stringify(chunkResults));
-        if (decompressedBytes > (options.maxDecompressedBytes ?? 512 * 1024 * 1024)) {
-            await documentBackend.destroy();
-            throw new Error(`Decompressed page output exceeded limit ${options.maxDecompressedBytes ?? 512 * 1024 * 1024}`);
-        }
-        if (Date.now() - extractionStartMs > timeBudgetMs && idx + PAGE_PROCESS_CHUNK_SIZE < processUntil) {
-            timedOut = true;
-            nextPage = pageNums[idx + PAGE_PROCESS_CHUNK_SIZE] ?? null;
-            break;
-        }
+    } finally {
+        await rapidOcrSession?.close().catch(() => {});
     }
 
     reusablePages.clear();

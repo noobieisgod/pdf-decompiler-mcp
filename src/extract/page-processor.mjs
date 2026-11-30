@@ -4,6 +4,7 @@ import { classifyRenderFailure, cropPlacementFromCanvas, encodePageImage, isKnow
 import { scaleCanvas } from '../pdf/canvas.mjs';
 import { anchorLinkAnnotations, buildPageTextWithLinks, getPageAnnotations } from './links.mjs';
 import { detectTesseract, OCR_TIMEOUT_MS, retrySparseCjk, runTesseractOcr } from './ocr.mjs';
+import { detectRapidOcr, extractRapidOcrTables } from './ocr-rapidocr.mjs';
 import { runDeskewedOcr } from './ocr-deskew.mjs';
 import { extractScannedTables, retryBorderlessSigns, retryRuledGrid } from './ocr-tables.mjs';
 import { recognizeScannedSpread } from './ocr-spread.mjs';
@@ -25,8 +26,14 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
         allowVisualFallback = true,
         maxOcrRetryDim = Math.min(maxImageDim ?? 1400, 1400),
         ocrPolicy = 'auto',
+        ocrEngine = 'tesseract',
+        rapidocrPython = null,
+        rapidOcrSession = null,
+        skipRapidOcrProbe = false,
         ocrLanguages = 'eng',
     } = options;
+    const useRapidOcr = ocrEngine === 'rapidocr';
+    const rapidOcrAvailable = () => Boolean(rapidOcrSession) && (skipRapidOcrProbe || detectRapidOcr(rapidocrPython));
     const bodyItems = hfPositions.size > 0
         ? rawItems.filter(item => {
             const sig = hfSignature(item, pageHeight);
@@ -81,11 +88,64 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             ocrReason = ocrPolicy === 'off'
                 ? 'OCR is disabled by policy'
                 : 'OCR skipped because extraction had already exhausted its available work budget';
-        } else if (!detectTesseract()) {
+        } else if (useRapidOcr ? !rapidOcrAvailable() : !detectTesseract()) {
             extractionMode = 'visual_fallback';
             routingMode = 'page_visual_fallback';
             contentClass = 'scan_like';
-            ocrReason = 'Tesseract not available on PATH';
+            ocrReason = useRapidOcr ? 'RapidOCR offline runtime is not available' : 'Tesseract not available on PATH';
+        } else if (useRapidOcr) {
+            ocrAttempted = true;
+            ocrRegions.attempted += 1;
+            try {
+                const maxOcrDim = Math.min(maxImageDim ?? 1400, 1400);
+                const targetDim = Math.min(Math.max(maxOcrDim, maxOcrRetryDim, 1400), 1800);
+                const baseViewportDim = Math.max(1, Math.max(viewport.width, viewport.height));
+                const targetScale = targetDim / baseViewportDim;
+                cachedFullCanvas = await renderFullPageCanvas(targetScale);
+                const raster = scaleCanvas(cachedFullCanvas, targetDim);
+                const deadline = Date.now() + OCR_TIMEOUT_MS;
+                const geometry = {
+                    pixelWidth: raster.width,
+                    pixelHeight: raster.height,
+                    pageWidth: viewport.width,
+                    pageHeight: viewport.height,
+                    fullPageWidth: viewport.width,
+                    fullPageHeight: viewport.height,
+                };
+                let ocrResult = await rapidOcrSession.recognize(await raster.encode('png'), pageNum, geometry, deadline);
+                if (ocrResult.ok && pageProfile.visualType === 'raster') {
+                    ocrResult = extractRapidOcrTables(raster, geometry, ocrResult, pageNum);
+                }
+                if (ocrResult.warnings?.length) extractionWarnings.push(...ocrResult.warnings);
+                if (ocrResult.ok) {
+                    extractionMode = 'ocr';
+                    routingMode = 'page_ocr';
+                    contentClass = 'ocr_text';
+                    ocrAccepted = true;
+                    ocrRegions.accepted += 1;
+                    ocrDiagnostics.push(...(ocrResult.diagnostics || []));
+                    pageText = ocrResult.text;
+                    spreadBoundary = ocrResult.spreadBoundary ?? null;
+                    rawTextBlocks = ocrResult.blocks || [];
+                    rawTables = ocrResult.tables || [];
+                } else {
+                    ocrRegions.rejected += 1;
+                    ocrDiagnostics.push(...(ocrResult.diagnostics || []));
+                    extractionMode = 'visual_fallback';
+                    routingMode = 'page_visual_fallback';
+                    contentClass = 'scan_like';
+                    ocrReason = ocrResult.reason;
+                }
+            } catch (err) {
+                ocrRegions.rejected += 1;
+                extractionMode = 'visual_fallback';
+                routingMode = 'page_visual_fallback';
+                contentClass = 'scan_like';
+                const classified = classifyRenderFailure(err);
+                ocrReason = classified.knownRuntimeIssue
+                    ? `${classified.userMessage}; OCR could not render the page`
+                    : classified.userMessage;
+            }
         } else {
             ocrAttempted = true;
             ocrRegions.attempted += 1;
@@ -398,7 +458,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                 ? [...rawImages.entries()].filter(([, image]) => image.bbox && image.regionKind !== 'decorative'
                     && (requiredOcr || image.area >= OCR_MIN_IMAGE_COVERAGE * viewport.width * viewport.height))
                 : [];
-            if (ocrCandidates.length && detectTesseract()) {
+            if (ocrCandidates.length && (useRapidOcr ? rapidOcrAvailable() : detectTesseract())) {
                 const nativeBlocks = [...rawTextBlocks];
                 const selected = requiredOcr ? ocrCandidates
                     : ocrCandidates.sort(([, a], [, b]) => b.area - a.area).slice(0, AUTO_OCR_MAX_REGIONS_PER_PAGE);
@@ -433,21 +493,27 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                             continue;
                         }
                     }
-                    const result = await runTesseractOcr(ocrBytes, pageNum, {
+                    const regionGeometry = {
                         pixelWidth,
                         pixelHeight,
                         pageWidth: image.bbox.width,
                         pageHeight: image.bbox.height,
                         x: image.bbox.x,
                         y: image.bbox.y,
+                        fullPageWidth: viewport.width,
+                        fullPageHeight: viewport.height,
                         ocrSource: {
                             scope: 'image',
                             rawImageIndex,
                             regionId: image.placementId || `image-region:${rawImageIndex + 1}`,
                             bbox: image.bbox,
                         },
-                    }, ocrLanguages);
+                    };
+                    const result = useRapidOcr
+                        ? await rapidOcrSession.recognize(ocrBytes, pageNum, regionGeometry, Date.now() + OCR_TIMEOUT_MS)
+                        : await runTesseractOcr(ocrBytes, pageNum, regionGeometry, ocrLanguages);
                     ocrDiagnostics.push(...(result.diagnostics || []));
+                    if (result.warnings?.length) extractionWarnings.push(...result.warnings);
                     if (!result.ok) {
                         ocrRegions.rejected += 1;
                         extractionWarnings.push({ code: 'image_ocr_rejected', message: result.reason });

@@ -252,7 +252,8 @@ export class DocumentManager {
         if (args.cursor) return this.continueOpen(args);
         if (args.source === undefined && args.sourceId) return this.openFromHandle(args);
         const extractionConfig = { ...this.config, ocrPolicy: args.ocrPolicy || this.config.ocrPolicy };
-        if (extractionConfig.ocrPolicy !== 'off' && extractionConfig.ocrLanguages && extractionConfig.ocrLanguages !== 'eng') {
+        if (extractionConfig.ocrPolicy !== 'off' && (extractionConfig.ocrEngine || 'tesseract') === 'tesseract'
+            && extractionConfig.ocrLanguages && extractionConfig.ocrLanguages !== 'eng') {
             const missing = missingTesseractLanguages(extractionConfig.ocrLanguages);
             if (missing.length) {
                 throw new PdfDecompilerError('ocr_language_unavailable', `Install the requested Tesseract language data: ${missing.join(', ')}.`);
