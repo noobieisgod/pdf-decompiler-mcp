@@ -112,3 +112,16 @@ Key takeaways:
 - **Rejected approach:** Applying borderless native `detectTables` directly to scanned OCR lines caused `7/10` false-positive pages on `neg-prose-10.json` (multi-column magazines/newspapers/exams) and was rejected.
 - **High precision & blind generalization:** Raster-ruled reconstruction achieved **100% table precision** on blind `heldout-tables-15.json` (`9/9` predicted matched for RapidOCR, `10/10` for Tesseract) and **`0/10` false-positive pages** on scanned prose negative controls. Pairing raster rules with RapidOCR nearly doubled cell-aligned grid similarity (`0.403` vs `0.215`) and improved numeric F1 (`0.474` vs `0.356`) over Tesseract on the exact same blind held-out pages.
 - **Remaining gap:** Purely borderless (`wireless_line`) scanned tables and low-contrast gradient/PPT tables remain uncovered until a precision-guarded borderless scanned-table detector or lightweight neural table-structure option is evaluated.
+
+### Native olmOCR Non-Regression Verification (`EXTRACTION_REVISION = 35` vs `33`)
+
+Replaying the frozen 90-PDF blind held-out olmOCR split (`artifacts/layout-eval-v1/heldout-manifest.json`, 421 official checks, default Tesseract `eng`, cache mode `none`) on `e0d797b` (`EXTRACTION_REVISION = 35`) confirmed that the wrapped-cell subdivision guard and prose-band separator in `src/extract/vector-lattice-tables.mjs` introduced **zero native regressions** and slightly improved both `tables` and `long_tiny_text`:
+
+| Split (90 Frozen Held-Out PDFs) | Rev 33 (`prod-v33-heldout`) | Rev 35 (`e0d797b`, `prod-v35-heldout`) | Delta |
+| --- | ---: | ---: | ---: |
+| `headers_footers` (64 tests) | 20 / 64 (31.2%) | 20 / 64 (31.2%) | 0.0 pp |
+| `long_tiny_text` (127 tests) | 63 / 127 (49.6%) | **65 / 127 (51.2%)** | **+1.6 pp** |
+| `multi_column` (126 tests) | 72 / 126 (57.1%) | 72 / 126 (57.1%) | 0.0 pp |
+| `tables` (104 tests) | 55 / 104 (52.9%) | **56 / 104 (53.8%)** | **+0.9 pp** |
+| **Overall Micro (421 tests)** | **210 / 421 (49.9%)** | **213 / 421 (50.6%)** | **+0.7 pp** |
+| **Overall Macro** | **47.7%** | **48.4%** | **+0.7 pp** |

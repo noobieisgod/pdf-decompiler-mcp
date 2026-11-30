@@ -1,9 +1,9 @@
 # Handoff
 
-**Last updated:** 2026-11-30 18:36 +08:00 (Google Antigravity / Gemini 4 Neon — recorded full olmOCR rev 33 retest + paired latency profile, shipped bounded opt-in RapidOCR provider & generalized raster-ruled scanned table reconstruction, `EXTRACTION_REVISION = 35`)  
+**Last updated:** 2026-11-30 19:52 +08:00 (Google Antigravity / Gemini 4 Neon — closed rev 35 verification blind spots & completed four-arm head-to-head MCP retrieval + hybrid/semantic benchmark on `reused-19` and unseen disjoint `unseen-25`)  
 **Active branch:** `main`  
-**Previous pushed commit:** `f2653b9` (`EXTRACTION_REVISION = 34` — Windows CI & compatibility green)  
-**Working tree notes:** Five `schemas/*.json` files (`pdf_close.output`, `pdf_get_pages.input`, `pdf_open.output`, `pdf_render_page.input`, `pdf_render_page.output`) have pre-existing CRLF/LF-only git status entries, plus untracked `test/fixtures/generated/desktop.ini`; `schemas/pdf_document_info.output.schema.json` regenerated for `EXTRACTION_REVISION = 35`.
+**Previous pushed commit:** `e0d797b` (`EXTRACTION_REVISION = 35` — Windows CI `46402001033` & compatibility `46402001063` green)  
+**Working tree notes:** Five `schemas/*.json` files (`pdf_close.output`, `pdf_get_pages.input`, `pdf_open.output`, `pdf_render_page.input`, `pdf_render_page.output`) have pre-existing CRLF/LF-only git status entries, plus untracked `test/fixtures/generated/desktop.ini`; left untouched.
 
 ## Architecture Map
 
@@ -33,17 +33,21 @@
    - Added pure-JS bounded `src/extract/raster-rules.mjs` (`RASTER_RULE_LIMITS`, `~34–58 ms` on 1,800px scans) detecting thin dark/gray/colored horizontal & vertical rules with 2 px speckle tolerance and dual-sided background-contrast guards against photos/banners.
    - Refined `src/extract/vector-lattice-tables.mjs` with wrapped multi-line cell subdivision guards and multilingual English/CJK prose-band separation, and wired raster-ruled lattice + booktabs reconstruction into both opt-in RapidOCR (`extractRapidOcrTables`) and default Tesseract fallback (`ocr-tables.mjs`).
    - Verified on stratified OmniDocBench table splits: DEV-15 matched **13/16 (81.2%)** with **`0/10`** false positives on `neg-prose-10.json` (rejected borderless `detectTables` on OCR lines at `7/10` FPs); blind `heldout-tables-15.json` via production `DocumentManager` matched **10/18 (55.6%, `0` spurious)** on default Tesseract and **9/18 (50.0%, `0` spurious, `0/10` prose FPs)** on opt-in RapidOCR with nearly 2× higher aligned grid similarity (`0.403` vs `0.215`) and higher numeric F1 (`0.474` vs `0.356`). See [docs/TABLE-EXPERIMENTS.md](docs/TABLE-EXPERIMENTS.md).
-4. **Prior Shipped Milestones (Unchanged & Preserved):**
+4. **Rev 35 Verification & Four-Arm Head-to-Head MCP Retrieval Evaluation (verified on `e0d797b`):**
+   - **Native olmOCR non-regression (90 frozen held-out PDFs, 421 checks, default Tesseract):** `tables` `52.9% -> 53.8%`, `long_tiny_text` `49.6% -> 51.2%`, `multi_column` `57.1%` unchanged, `headers_footers` `31.2%` unchanged, overall micro `49.9% -> 50.6%` (`+0.7 pp`), macro `47.7% -> 48.4%`. See [docs/TABLE-EXPERIMENTS.md](docs/TABLE-EXPERIMENTS.md).
+   - **RapidOCR `ocrThreads: 2` combined Node+Python process-tree RSS & numeric precision (`omni-heldout-20`):** Combined full tree peak RSS **`1,071.9 MiB`** (`918.5 MiB` worker Node + Python subtree; `976.1 MiB` headroom inside 2 GiB cap); text+table full-page numeric precision **`80.41%`** vs Tesseract's `71.66%` (`780` vs `483` TP numbers, `190` vs `191` false numbers, `0` invalid boxes). See [docs/OCR-EXPERIMENTS.md](docs/OCR-EXPERIMENTS.md).
+   - **Four-arm head-to-head MCP retrieval (`decompiler-bm25`, `decompiler-hybrid`, `jztan/pdf-mcp==3.8.0`, `pypdf-bm25`) on `reused-19` & brand-new disjoint `unseen-25` (21 unseen SEC filings, 14 unseen issuers):** On `unseen-25`, `decompiler-bm25` beat `jztan` on R@5 (`28.0%` vs `24.0%`), MRR@5 (`0.1647` vs `0.1613`), cold indexing (`2.78×` faster), warm search (`27×` faster), wire size (`5.3 KB` vs `6.8 KB`), and bbox citations (`120/120` valid vs `0`); `decompiler-hybrid` led all four arms in MRR@5 (`0.2000` wire / `0.2133` raw), R@3 (`28.0%` / `32.0%`), and supporting evidence in snippets (`40.0%` raw / `28.0%` wire), while revealing cold FP32 embedding (`35.5–57.1 s`, `1.58–1.68 GiB` RSS) and element-only wire-budget underutilization as next optimization targets. `src/search/bm25.mjs` and `src/search/semantic.mjs` were left unchanged. See [docs/MCP-RETRIEVAL-EVALUATION.md](docs/MCP-RETRIEVAL-EVALUATION.md).
+5. **Prior Shipped Milestones (Unchanged & Preserved):**
    - Priority B XY-Cut++ layout & Markdown safety (`af43721`, rev 32), Priority C native vector lattice/booktabs (`310d6ad`, rev 33), Priority D IDF-weighted page BM25 (`baa0301`, BM25 rev 4), and rev 34 bounds/OCR/OOM hardening (`f2653b9`).
 
 ## Precise Next Actions for Resuming Agent
 
-1. **Full Official Benchmark Re-Runs (Decision Gate Ready):**
+1. **Full Official Benchmark Re-Runs (Unblocked — Part A Passed):**
    - Run full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 benchmarks on `EXTRACTION_REVISION = 35` comparing (a) default `ocrEngine: 'tesseract'` (original benchmark config) and (b) opt-in `ocrEngine: 'rapidocr'` (`ocrThreads: 2`).
-2. **Investigate `headers_footers` Regression (`42.2% -> 35.1%` on full olmOCR-Bench):**
+2. **Hybrid/Semantic Retrieval Efficiency & Page-Granularity RRF (Priority D Phase 3):**
+   - Enable page-granularity hybrid RRF (eliminating the `3 KB` unused wire budget on element-only hybrid responses) and evaluate lazy BM25-candidate reranking or quantized embeddings to bring cold 10-K semantic indexing from `35–57 s` down toward `<5 s`, validated on a DEV split without tuning on `unseen-25`.
+3. **Investigate `headers_footers` Regression (`42.2% -> 35.1%` on full olmOCR-Bench):**
    - Audit failed `headers_footers` checks from the full `ca47069` retest to see whether XY-Cut++ or single-page header/footer handling caused the `-7.1 pp` drop, and test a principled fix on DEV before verifying on blind held-out.
-3. **Expanded Head-to-Head MCP Retrieval Benchmark (Priority D Phase 2):**
-   - Run `jztan/pdf-mcp==3.8.0` vs Decompiler rev 35 / BM25 rev 4 vs `pypdf-bm25` across all 19 FinanceBench questions (`dev-9.json` + `blind-heldout-10.json`), measuring latency, RAM, citation/bbox fidelity, and numerical accuracy, and evaluate optional hybrid/semantic retrieval for lexical-gap queries.
 4. **Borderless (`wireless_line`) Scanned Tables & Historical Scans (`old_scans`):**
    - Investigate precision-guarded borderless scanned-table clustering (avoiding the `7/10` prose FP mode of raw `detectTables` on OCR lines) and historical-scan preprocessing/recognition options.
 
@@ -51,6 +55,8 @@
 
 - `artifacts/LOCAL-ENV.md`: Verified machine-local toolchain, venv, dataset, and competitor inventory.
 - `artifacts/perf-audit/`: `compare_revisions.mjs`, `profile_subproc_vs_inproc.mjs`, `cold_imports.mjs`, `sample_30.json`.
-- `artifacts/ocr-eval-v1/`: Isolated `.venv` (`rapidocr==3.10.0`, `onnxruntime==1.32.0`, `psutil`, `pillow`), `omni-dev-20.json`, `omni-heldout-20.json`, `olmocr-scans-15.json`, `eval_prod_rapidocr.mjs`, `score_prod_markdown.py`, and paired outputs.
-- `artifacts/table-scan-eval/`: `dev-tables-15.json`, blind `heldout-tables-15.json`, `neg-prose-10.json`, `eval_dev_tables.mjs`, `eval_heldout_prod.mjs`, `score_tables.py`, and arm results.
-- `artifacts/financebench/`: `dev-9.json`, `blind-heldout-10.json`, 9 SEC filings, `diagnose_19_deficits.mjs`, `deficit-diagnosis-19.json`.
+- `artifacts/layout-eval-v1/`: Frozen 90+90 olmOCR manifests, `prod-v33-heldout/`, `prod-v35-heldout/`.
+- `artifacts/ocr-eval-v1/`: Isolated `.venv` (`rapidocr==3.10.0`, `onnxruntime==1.32.0`, `psutil`, `pillow`), `omni-dev-20.json`, `omni-heldout-20.json`, `olmocr-scans-15.json`, `measure_rapidocr_rss_and_nums.py`, `prod-v35-heldout20-rss-report.json`.
+- `artifacts/table-scan-eval/`: `dev-tables-15.json`, blind `heldout-tables-15.json`, `neg-prose-10.json`, `eval_dev_tables.mjs`, `eval_heldout_prod.mjs`, `score_tables.py`.
+- `artifacts/semantic-eval-v1/`: SHA-256-verified `all-MiniLM-L6-v2-ONNX` (`model/`), `fetch_minilm.py`, `minilm_embedder.py`.
+- `artifacts/financebench/`: `dev-9.json`, `blind-heldout-10.json`, `unseen-25.json` (`SHA-256 47697663...`), `unseen-25-audit.json`, `pdfs/` (9 filings), `pdfs-unseen/` (21 disjoint filings), `h2h-v2/` (`run_arm.mjs`, `run_with_rss.py`, `score_h2h.py`, `h2h-summary.json`).

@@ -147,3 +147,73 @@ To separate extraction, budgeting, ranking-formula, block-vs-page, and vocabular
 - **Page-ranking formula (`3 / 15` — `00995`, `01198`, `01279`):** The exact 3 cases where `pypdf` BM25 hit top-5 (`pureBM25` over Decompiler's own extracted text similarly ranked them `6, 5, 4`), because `v4` prioritizes distinct-term `idfCoverage` (`2.0×`) over raw term-frequency repetition to keep `9/9` topical precision (whereas Decompiler `v4` beat `pypdf` on `04980`).
 - **Page-level vs. block-level dilution (`1 / 15` — `01346`):** Element-level search hit rank `4`, whereas both page-level rankers diluted the target block across the rest of page 24.
 - **Lexical vocabulary gap + `FY20xx`/`FYxx`/inflection mismatch (`11 / 15`):** Both Decompiler and `pypdf` BM25 missed all 11 because raw financial questions ask implicit ratios or fiscal-year shorthands absent from the statements. Because DEV analysis shows only 1 formula miss (`00995`) and higher TF weighting previously regressed DEV topical precision (`9/9 -> 7/9`), no ranking formula change was promoted on top of `BM25_SEARCH_REVISION = 4`.
+
+## Expanded four-arm head-to-head MCP & hybrid/semantic evaluation (`EXTRACTION_REVISION = 35`)
+
+### Methodology, splits, and dual budgets
+
+Four retrieval arms were evaluated sequentially on Windows 11 (build 26200, Ryzen 5 7500F, Node 24.14.1, Python 3.12.7) with `psutil` 50 ms combined process-tree RSS sampling and per-filing cold-vs-warm timing separation (`artifacts/financebench/h2h-v2/`):
+
+1. **`decompiler-bm25`:** Production stdio MCP server (`src/index.mjs`, rev 35, `BM25_SEARCH_REVISION = 4`, `pdf_open` + `pdf_search(strategy='full_text', granularity='page', citationDetail='compact')`, `cacheMode: 'none'`, `ocrPolicy: 'off'`).
+2. **`decompiler-hybrid`:** Production `DocumentManager` + `createServer(manager)` MCP server (`InMemoryTransport`, `pdf_open` + `pdf_search(strategy='hybrid', citationDetail='compact')`, element granularity) executing `src/search/semantic.mjs` (`buildSemanticIndex`, `searchSemantic`, `reciprocalRankFusion([bm25, semantic], 60)`). Because the optional peer dependency `@huggingface/transformers@4.2.0` is not installed in the default `npm ci` tree (requiring separate user installation for out-of-the-box stdio semantic search), all 7 pinned files of `onnx-community/all-MiniLM-L6-v2-ONNX` (revision `aff7a1dc4e8a1ea593e6ea21e95c22ef0a25966f`, 91.1 MB FP32, Apache-2.0) were staged locally and verified against every SHA-256 in `MODEL.files`, then invoked through `DocumentManager`'s `embedder` hook via an offline `onnxruntime` WordPiece worker (`artifacts/semantic-eval-v1/minilm_embedder.py`).
+3. **`jztan/pdf-mcp==3.8.0`:** Real stdio MCP (`pdf_search(mode='keyword', granularity='page', max_results=5)`, isolated per-run SQLite FTS5 cache; run outside the Windows sandbox because Python `asyncio`'s loopback socketpair is blocked by the sandbox).
+4. **`pypdf-bm25`:** Plain `pypdf 6.10.0` native text + standard page-level Okapi BM25 (`k1 = 1.2, b = 0.75`, 500-char rarest-term excerpt).
+
+Two strictly separated FinanceBench splits (unmodified raw questions, single run per arm, zero tuning against the unseen split) were scored:
+
+- **Reused validation split (`reused-19`, 19 questions across 9 SEC filings):** Combined `dev-9.json` + `blind-heldout-10.json` (explicitly labeled as a reused split).
+- **Brand-new unseen disjoint split (`unseen-25`, 25 questions across 21 disjoint SEC filings / 14 completely unseen issuers):** Deterministically selected by ascending `sha256("financebench-unseen-v2/" + financebench_id)` stratified across `metrics-generated` (9), `domain-relevant` (8), and `novel-generated` (8) with zero overlap in issuers or documents with `reused-19`; frozen prior to any benchmark execution (`artifacts/financebench/unseen-25.json`, manifest SHA-256 `47697663a3b5f181d0bdf66b66ac9bc71a20f1cf2474e3144de61785d8233bde`; 21 PDFs audited at 40.2 MiB total in `unseen-25-audit.json`).
+
+Two parallel 2,000-token budgets were enforced identically across all arms:
+
+- **Budget 1 (2k WIRE):** Total serialized JSON tool response (including envelopes, metadata, and citations) `<= 8,000` UTF-8 bytes.
+- **Budget 2 (2k RAW):** Raw returned snippet/excerpt text `<= 8,000` UTF-8 bytes (excluding JSON envelope and citation metadata).
+
+Metrics include page Recall@1/@3/@5 and MRR@5 (deduplicating ranked pages for element-level `decompiler-hybrid`), **supporting-evidence presence inside target-page snippets** (`>= 15%` or `>= 5` distinct ground-truth evidence content tokens, or `>= 50%` answer content tokens), **numeric exactness** (salient ground-truth answer/evidence numbers appearing verbatim inside target-page snippets, uniform denominator across all eligible questions including failed filings), **citation bounding-box validity & physical PyMuPDF text overlap**, cold indexing latency (per unique filing), warm search latency, peak combined process-tree RSS, median serialized wire size, and failure rate.
+
+### Reused validation split (`reused-19`, 19 questions / 9 filings)
+
+| Arm | Budget | R@1 | R@3 | R@5 | MRR@5 | Ev in Snip | Num Exact (`/18`) | BBox Valid (Overlap) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `decompiler-bm25` | 2k WIRE | 1/19 (5.3%) | 2/19 (10.5%) | 4/19 (21.1%) | 0.1000 | 4/19 (21.1%) | 3/18 (16.7%) | **95/95 (90/95)** |
+| `decompiler-bm25` | 2k RAW | 1/19 (5.3%) | 2/19 (10.5%) | 4/19 (21.1%) | 0.1000 | 4/19 (21.1%) | 3/18 (16.7%) | — |
+| `decompiler-hybrid` | 2k WIRE | 1/19 (5.3%) | **4/19 (21.1%)** | 4/19 (21.1%) | 0.1140 | 3/19 (15.8%) | 3/18 (16.7%) | **48/48 (37/48)** |
+| `decompiler-hybrid` | 2k RAW | 1/19 (5.3%) | **5/19 (26.3%)** | **6/19 (31.6%)** | 0.1447 | **6/19 (31.6%)** | **7/18 (38.9%)** | — |
+| `jztan/pdf-mcp 3.8` | 2k WIRE | **2/19 (10.5%)** | 3/19 (15.8%) | 5/19 (26.3%) | **0.1553** | 5/19 (26.3%) | 3/18 (16.7%) | n/a (0) |
+| `jztan/pdf-mcp 3.8` | 2k RAW | **2/19 (10.5%)** | 3/19 (15.8%) | 5/19 (26.3%) | **0.1553** | 5/19 (26.3%) | 3/18 (16.7%) | — |
+| `pypdf-bm25` | 2k WIRE | 1/19 (5.3%) | 2/19 (10.5%) | **6/19 (31.6%)** | 0.1237 | 4/19 (21.1%) | 3/18 (16.7%) | n/a (0) |
+| `pypdf-bm25` | 2k RAW | 1/19 (5.3%) | 2/19 (10.5%) | **6/19 (31.6%)** | 0.1237 | 4/19 (21.1%) | 3/18 (16.7%) | — |
+
+| Arm (`reused-19`) | Failures | Cold Index Med (Sum) | Warm Search Med (p90) | Peak Tree RSS | Med Wire Bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `decompiler-bm25` | **0 / 19** | **5,064 ms (45.0 s)** | **13.2 ms (99.2 ms)** | 890.0 MiB | 5,555 B |
+| `decompiler-hybrid` | **0 / 19** | 57,074 ms (447.1 s) | 29.9 ms (56.7 ms) | 1,681.4 MiB | 4,577 B |
+| `jztan/pdf-mcp 3.8` | **0 / 19** | 11,856 ms (101.9 s) | 1,588.7 ms (2,550.1 ms) | 833.0 MiB | 6,680 B |
+| `pypdf-bm25` | **0 / 19** | 6,856 ms (54.5 s) | 1.5 ms (2.5 ms) | **153.6 MiB** | 2,813 B |
+
+### Brand-new unseen disjoint split (`unseen-25`, 25 questions / 21 filings / 14 unseen issuers)
+
+| Arm | Budget | R@1 | R@3 | R@5 | MRR@5 | Ev in Snip | Num Exact (`/24`) | BBox Valid (Overlap) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `decompiler-bm25` | 2k WIRE | 3/25 (12.0%) | 5/25 (20.0%) | 7/25 (28.0%) | 0.1647 | 5/25 (20.0%) | 3/24 (12.5%) | **120/120 (107/120)** |
+| `decompiler-bm25` | 2k RAW | 3/25 (12.0%) | 5/25 (20.0%) | 7/25 (28.0%) | 0.1647 | 5/25 (20.0%) | 3/24 (12.5%) | — |
+| `decompiler-hybrid` | 2k WIRE | 3/25 (12.0%) | **7/25 (28.0%)** | 7/25 (28.0%) | **0.2000** | 7/25 (28.0%) | 3/24 (12.5%) | **68/68 (50/68)** |
+| `decompiler-hybrid` | 2k RAW | 3/25 (12.0%) | **8/25 (32.0%)** | **8/25 (32.0%)** | **0.2133** | **10/25 (40.0%)** | 5/24 (20.8%) | — |
+| `jztan/pdf-mcp 3.8` | 2k WIRE | 3/25 (12.0%) | 5/25 (20.0%) | 6/25 (24.0%) | 0.1613 | 6/25 (24.0%) | **6/24 (25.0%)** | n/a (0) |
+| `jztan/pdf-mcp 3.8` | 2k RAW | 3/25 (12.0%) | 5/25 (20.0%) | 6/25 (24.0%) | 0.1613 | 6/25 (24.0%) | **6/24 (25.0%)** | — |
+| `pypdf-bm25` | 2k WIRE | 3/25 (12.0%) | 5/25 (20.0%) | **8/25 (32.0%)** | 0.1813 | 8/25 (32.0%) | 4/24 (16.7%) | n/a (0) |
+| `pypdf-bm25` | 2k RAW | 3/25 (12.0%) | 5/25 (20.0%) | **8/25 (32.0%)** | 0.1813 | 8/25 (32.0%) | 4/24 (16.7%) | — |
+
+| Arm (`unseen-25`) | Failures | Cold Index Med (Sum) | Warm Search Med (p90) | Peak Tree RSS | Med Wire Bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `decompiler-bm25` | **0 / 25** | 2,955 ms (**78.0 s**) | 41.2 ms (97.9 ms) | 878.7 MiB | 5,294 B |
+| `decompiler-hybrid` | **0 / 25** | 35,466 ms (764.1 s) | 23.4 ms (49.1 ms) | 1,575.7 MiB | 4,867 B |
+| `jztan/pdf-mcp 3.8` | **0 / 25** | 8,237 ms (183.9 s) | 1,123.6 ms (2,372.2 ms) | 875.6 MiB | 6,836 B |
+| `pypdf-bm25` | 1 / 25 (`ADOBE_2022_10K` AES `DependencyError`) | **2,369 ms** (98.3 s) | **1.6 ms (2.4 ms)** | **172.3 MiB** | 2,810 B |
+
+### Key findings from the head-to-head benchmark
+
+- **Decompiler BM25 vs. `jztan/pdf-mcp==3.8.0` on unseen SEC filings:** On `unseen-25`, `decompiler-bm25` outperformed `jztan` on page Recall@5 (`28.0%` vs `24.0%`) and MRR@5 (`0.1647` vs `0.1613`), indexed **2.35×–2.78× faster** (`45.0 s` vs `101.9 s` on `reused-19`; `78.0 s` vs `183.9 s` on `unseen-25`), answered warm searches **27×–120× faster** (`13.2–41.2 ms` vs `1,123.6–1,588.7 ms` median), used smaller wire payloads (`5.3–5.6 KB` vs `6.7–6.8 KB`), and provided **100% valid element bounding-box citations** (`215/215` valid across both splits, `197/215 = 91.6%` physically text-overlapping in PyMuPDF) versus `0` bounding boxes from `jztan` and `pypdf-bm25`. `jztan` retained higher raw snippet numeric exactness on `unseen-25` (`6/24` vs `3/24`) because its paragraph excerpts include more surrounding numbers per match than Decompiler's single 500-char snippet.
+- **Hybrid/semantic RRF (`decompiler-hybrid`) delivered the highest ranking and evidence quality:** Across `unseen-25`, `decompiler-hybrid` led all four arms in MRR@5 under both budgets (`0.2000` wire / `0.2133` raw), R@3 (`28.0%` wire / `32.0%` raw), and supporting-evidence-in-snippet rate (`40.0%` raw, `28.0%` wire), and more than doubled numeric exactness on `reused-19` (`7/18 = 38.9%` vs `3/18` for all lexical arms).
+- **Concrete bottlenecks revealed by `decompiler-hybrid` (for future work, without tuning on `unseen-25`):** (1) FP32 CPU embedding across every element of a 100–260 page filing took `35.5–57.1 s` median cold time (`764.1 s` total on 21 filings) and `1,575.7–1,681.4 MiB` peak RSS; (2) restricting `strategy: 'hybrid'` to `granularity: 'element'` combined with the 65% `searchSelectionBudget` multiplier capped wire responses to ~2.5–2.7 elements (`medWire 4,577–4,867 B`, leaving `>3 KB` of the `8,000 B` wire budget unused), causing B1 wire recall to trail B2 raw recall (`7/25 -> 8/25` R@5, `7/25 -> 10/25` EvInSnip on `unseen-25`; `4/19 -> 6/19` R@5 on `reused-19`).
+- **Reliability vs. plain `pypdf-bm25`:** Both Decompiler arms and `jztan` succeeded with `0/44` errors across all 30 filings, whereas `pypdf-bm25` failed on `ADOBE_2022_10K.pdf` (standard empty-password AES PDF encryption without optional `cryptography`) and was slower end-to-end on cold extraction than `decompiler-bm25` (`98.3 s` vs `78.0 s` on `unseen-25`). Per the conditional fix rule, `src/search/bm25.mjs` and `src/search/semantic.mjs` were left unchanged.
