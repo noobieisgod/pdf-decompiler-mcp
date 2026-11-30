@@ -1,5 +1,3 @@
-import { pathToFileURL } from 'node:url';
-
 export const MODEL = Object.freeze({
     repository: 'onnx-community/all-MiniLM-L6-v2-ONNX',
     revision: 'aff7a1dc4e8a1ea593e6ea21e95c22ef0a25966f',
@@ -20,6 +18,8 @@ export const MODEL = Object.freeze({
     },
 });
 
+const EMBEDDING_BATCH_SIZE = 32;
+
 function dot(a, b) {
     let sum = 0;
     for (let index = 0; index < a.length; index += 1) sum += a[index] * b[index];
@@ -32,7 +32,7 @@ export async function createEmbedder(config, cacheDirectory, injected = null) {
     env.cacheDir = cacheDirectory;
     env.allowRemoteModels = Boolean(config.semantic.allowDownload);
     env.allowLocalModels = true;
-    if (!config.semantic.allowDownload) env.localModelPath = pathToFileURL(cacheDirectory).href;
+    if (!config.semantic.allowDownload) env.localModelPath = cacheDirectory;
     const extractor = await pipeline('feature-extraction', MODEL.repository, {
         revision: MODEL.revision,
         dtype: MODEL.dtype,
@@ -46,12 +46,13 @@ export async function createEmbedder(config, cacheDirectory, injected = null) {
 }
 
 export async function buildSemanticIndex(model, embedder) {
-    const documents = model.elements.filter(element => String(element.text || element.caption || '').trim());
-    const embeddings = await embedder(documents.map(element => element.text || element.caption));
-    return {
-        version: 1,
-        model: MODEL,
-        documents: documents.map((element, index) => ({
+    const elements = model.elements.filter(element => String(element.text || element.caption || '').trim());
+    const documents = [];
+    for (let offset = 0; offset < elements.length; offset += EMBEDDING_BATCH_SIZE) {
+        const batch = elements.slice(offset, offset + EMBEDDING_BATCH_SIZE);
+        const embeddings = await embedder(batch.map(element => element.text || element.caption));
+        if (embeddings.length !== batch.length) throw new Error('Unexpected semantic embedding count');
+        documents.push(...batch.map((element, index) => ({
             id: element.id,
             page: element.page,
             type: element.type,
@@ -59,8 +60,9 @@ export async function buildSemanticIndex(model, embedder) {
             citation: element.citation,
             text: element.text || element.caption,
             embedding: embeddings[index],
-        })),
-    };
+        })));
+    }
+    return { version: 1, model: MODEL, documents };
 }
 
 export async function searchSemantic(index, query, embedder, options = {}) {

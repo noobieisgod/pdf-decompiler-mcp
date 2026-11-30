@@ -1,8 +1,11 @@
 # Handoff
 
-**Last updated:** 2026-11-30 19:52 +08:00 (Google Antigravity / Gemini 4 Neon — closed rev 35 verification blind spots & completed four-arm head-to-head MCP retrieval + hybrid/semantic benchmark on `reused-19` and unseen disjoint `unseen-25`)  
-**Active branch:** `main`  
-**Previous pushed commit:** `e0d797b` (`EXTRACTION_REVISION = 35` — Windows CI `46402001033` & compatibility `46402001063` green)  
+**Last updated:** 2026-11-30 (OpenAI Codex / GPT-6, worker-tree and FP32 batching checkpoint)
+
+**Active branch:** `main`
+
+**Starting commit for this checkpoint:** `b74fe2a` (`EXTRACTION_REVISION = 35`)
+
 **Working tree notes:** Five `schemas/*.json` files (`pdf_close.output`, `pdf_get_pages.input`, `pdf_open.output`, `pdf_render_page.input`, `pdf_render_page.output`) have pre-existing CRLF/LF-only git status entries, plus untracked `test/fixtures/generated/desktop.ini`; left untouched.
 
 ## Architecture Map
@@ -41,6 +44,8 @@
    - Priority B XY-Cut++ layout & Markdown safety (`af43721`, rev 32), Priority C native vector lattice/booktabs (`310d6ad`, rev 33), Priority D IDF-weighted page BM25 (`baa0301`, BM25 rev 4), and rev 34 bounds/OCR/OOM hardening (`f2653b9`).
 
 ## Precise Next Actions for Resuming Agent
+
+The bounded session's first milestone covers process-tree limits and FP32 batching. Windows descendant cleanup passed for timeout and aggregate-memory violations. Linux and macOS behavior requires the post-push compatibility matrix. Ubuntu Node 22 passed a rerun of `46413651794` on the original commit. The first failure's cause is unknown. The next milestone is the retrieval audit and DEV-only experiments before fresh stdio validation. See [development log](DEVELOPMENT-LOG.md).
 
 1. **Full Official Benchmark Re-Runs (Unblocked — Part A Passed):**
    - Run full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 benchmarks on `EXTRACTION_REVISION = 35` comparing (a) default `ocrEngine: 'tesseract'` (original benchmark config) and (b) opt-in `ocrEngine: 'rapidocr'` (`ocrThreads: 2`).

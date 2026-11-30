@@ -269,21 +269,21 @@ test('end-to-end RapidOCR extracts scanned PDF and produces zero hallucinations 
         const scanned = await manager.open({ source: path.join(fixtureRoot, 'scan-readable.pdf') });
         const docInfo = await manager.documentInfo({ ...scanned });
         assert.equal(docInfo.pages[0].extractionMode, 'ocr');
-        const pages = await manager.getPages({ ...scanned, pages: [{ start: 1, end: 1 }] });
+        const pages = await manager.getPages({ ...scanned, pages: [1] });
         const text = pages.elements.filter(e => e.type === 'block').map(e => e.text).join('\n');
         assert.ok(text.length >= 20, `Expected non-empty RapidOCR text, got: ${JSON.stringify(text)}`);
         assert.ok(pages.elements.every(e => !e.bbox || (e.bbox.width > 0 && e.bbox.height > 0)));
 
         // 2. Embedded image-region OCR inside a native page must work via RapidOCR
         const imgOcr = await manager.open({ source: path.join(fixtureRoot, 'image-ocr.pdf') });
-        const imgPages = await manager.getPages({ ...imgOcr, pages: [{ start: 1, end: 1 }] });
+        const imgPages = await manager.getPages({ ...imgOcr, pages: [1] });
         const ocrBlocks = imgPages.elements.filter(e => e.type === 'block' && e.textSource === 'ocr');
         assert.ok(ocrBlocks.length >= 1, 'Expected at least one image-region RapidOCR block');
 
         // 3. Negative controls: blank, photograph, vector-only, and unreadable scan must produce zero hallucinated OCR blocks
         for (const name of ['blank.pdf', 'raster-photograph.pdf', 'vector-diagram.pdf', 'scan-unreadable.pdf']) {
             const opened = await manager.open({ source: path.join(fixtureRoot, name) });
-            const res = await manager.getPages({ ...opened, pages: [{ start: 1, end: 1 }] });
+            const res = await manager.getPages({ ...opened, pages: [1] });
             const blocks = res.elements.filter(e => e.type === 'block');
             assert.equal(blocks.length, 0, `${name} must not hallucinate OCR blocks`);
         }

@@ -24,6 +24,11 @@ Independent full olmOCR-Bench retest of `ca47069` (`EXTRACTION_REVISION = 33`, p
 - **Verified results ([docs/TABLE-EXPERIMENTS.md](docs/TABLE-EXPERIMENTS.md)):** Native vector lattice & booktabs tables verified on full olmOCR-Bench (`29.7% -> 54.9%`, `+25.2 pp`). Revision 35 added bounded pure-JS raster rule extraction (`src/extract/raster-rules.mjs`) feeding `extractVectorTables` (refined with wrapped-cell guards and CJK/English prose-band separation) for both opt-in RapidOCR and default Tesseract fallback: `13/16` (81.2%) on DEV-15 with `0/10` false positives on `neg-prose-10.json` (rejecting borderless `detectTables` on OCR lines at `7/10` FPs), and on blind `heldout-tables-15.json` via production `DocumentManager`, `10/18` (55.6%, `0` spurious) on default Tesseract and `9/18` (50.0%, `0` spurious, `0/10` prose FPs) on opt-in RapidOCR with nearly 2× higher aligned grid similarity (`0.403` vs `0.215`) and numeric F1 (`0.474` vs `0.356`).
 - **Remaining:** Precision-guarded borderless (`wireless_line`) scanned tables and purely borderless native tables.
 
+### Reliability checkpoint
+
+- Worker timeout and memory violations now terminate the worker tree. Windows descendant integration is verified. Linux `prlimit --as` remains a per-process limit and aggregate working-set monitoring is sampled on all platforms. Check the compatibility matrix for Linux and macOS runtime verification.
+- Keep Linux Node 22's address-space limit unchanged unless diagnostics isolate the intermittent parser exit. Enable debug logging on the first Linux corpus run to capture the original failure.
+
 ### Priority D: Unbiased Comparative MCP Retrieval Evaluation
 
 - **Status:** **BM25 rev 4 shipped (`baa0301`) + four-arm head-to-head MCP & hybrid/semantic evaluation completed on `reused-19` and brand-new disjoint `unseen-25`.**

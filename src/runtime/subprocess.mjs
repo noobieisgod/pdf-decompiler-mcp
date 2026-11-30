@@ -43,13 +43,31 @@ export async function readExtractionWorkerResult({ output, exitCode, stderr = ''
 }
 
 async function workingSet(pid) {
+    if (!pid) return null;
     try {
-        if (process.platform === 'win32') {
-            const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).WorkingSet64`], { timeout: 2000, windowsHide: true });
-            return Number(stdout.trim());
+        const windows = process.platform === 'win32';
+        const { stdout } = windows
+            ? await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+                'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize -ErrorAction Stop | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize)" }'], { timeout: 3000, windowsHide: true })
+            : await execFileAsync('ps', ['-ax', '-o', 'pid=,ppid=,rss='], { timeout: 2000 });
+        const rss = new Map();
+        const children = new Map();
+        for (const line of stdout.split(/\r?\n/)) {
+            const [id, parent, bytes] = line.trim().split(/\s+/).map(Number);
+            if (!id || !Number.isFinite(bytes)) continue;
+            rss.set(id, bytes);
+            const siblings = children.get(parent) || [];
+            siblings.push(id);
+            children.set(parent, siblings);
         }
-        const { stdout } = await execFileAsync('ps', ['-o', 'rss=', '-p', String(pid)], { timeout: 2000 });
-        return Number(stdout.trim()) * 1024;
+        if (!rss.has(pid)) return null;
+        let total = 0;
+        const tree = new Set([pid]);
+        for (const id of tree) {
+            total += rss.get(id);
+            for (const child of children.get(id) || []) tree.add(child);
+        }
+        return total * (windows ? 1 : 1024);
     } catch {
         return null;
     }
@@ -62,14 +80,60 @@ async function linuxPrlimitAvailable() {
 function workerSpawnOptions(usePrlimit) {
     // Keep glibc allocator arenas from using up the bounded virtual address space.
     const env = usePrlimit ? { MALLOC_ARENA_MAX: '1', ...process.env } : process.env;
-    return { env, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true };
+    return { env, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' };
 }
 
-function sendWorkerInput(child, pdfBytes) {
-    child.stdin.on('error', error => {
-        if (error.code !== 'EPIPE') child.kill();
+async function killWorkerTree(child) {
+    if (!child.pid) return;
+    if (process.platform === 'win32') {
+        try {
+            await execFileAsync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 5000, windowsHide: true });
+        } catch {
+            child.kill('SIGKILL');
+        }
+    } else {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch (error) {
+            if (error.code !== 'ESRCH') child.kill('SIGKILL');
+        }
+    }
+}
+
+export async function runPdfWorker(command, args, pdfBytes, { usePrlimit, timeoutMs, memoryBytes }) {
+    const child = spawn(command, args, workerSpawnOptions(usePrlimit));
+    let stderr = '';
+    let reason;
+    let stopping;
+    let monitoring = false;
+    let exited = false;
+    const stop = cause => {
+        if (exited || stopping) return;
+        reason = cause;
+        stopping = killWorkerTree(child);
+    };
+    child.stderr.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-16_384); });
+    const finished = new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', (code, signal) => { exited = true; resolve({ code, signal }); });
     });
+    child.stdin.on('error', error => { if (error.code !== 'EPIPE') stop('input'); });
     child.stdin.end(pdfBytes);
+    const timer = setTimeout(() => stop('timeout'), timeoutMs);
+    const monitor = setInterval(async () => {
+        if (exited || stopping || monitoring) return;
+        monitoring = true;
+        const bytes = await workingSet(child.pid);
+        if (bytes !== null && bytes > memoryBytes) stop('memory');
+        monitoring = false;
+    }, 250);
+    try {
+        const exit = await finished;
+        if (!stopping && process.platform !== 'win32') stopping = killWorkerTree(child);
+        await stopping;
+        return { ...exit, stderr, reason };
+    } finally {
+        clearTimeout(timer);
+        clearInterval(monitor);
+    }
 }
 
 export async function runExtractionSubprocess(pdfBytes, config, options = {}) {
@@ -102,40 +166,18 @@ export async function runExtractionSubprocess(pdfBytes, config, options = {}) {
         pageCount: 'hard-runtime-enforced-before-page-processing',
         imageDimension: 'hard-runtime-enforced',
         decompression: 'hard-runtime-enforced-at-page-boundaries',
-        memory: usePrlimit ? 'operating-system-enforced' : 'monitored-best-effort-then-termination',
+        memory: usePrlimit ? 'operating-system-enforced-per-process' : 'monitored-best-effort-then-termination',
+        aggregateMemory: 'sampled-process-tree-working-set',
     };
-    let child;
-    let stderr = '';
-    let exceededMemory = false;
-    let timedOut = false;
-    let timer;
-    let monitor;
-    let monitoring = false;
     try {
-        child = spawn(command, args, workerSpawnOptions(usePrlimit));
-        child.stderr.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-16_384); });
-        sendWorkerInput(child, pdfBytes);
-        timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, config.extractionTimeoutMs);
-        monitor = setInterval(async () => {
-            if (monitoring) return;
-            monitoring = true;
-            const bytes = await workingSet(child.pid);
-            if (bytes !== null && bytes > config.subprocessMemoryBytes) {
-                exceededMemory = true;
-                child.kill('SIGKILL');
-            }
-            monitoring = false;
-        }, 250);
-        const exitCode = await new Promise((resolve, reject) => {
-            child.once('error', reject);
-            child.once('exit', code => resolve(code));
+        const { code, signal, stderr, reason } = await runPdfWorker(command, args, pdfBytes, {
+            usePrlimit, timeoutMs: config.extractionTimeoutMs, memoryBytes: config.subprocessMemoryBytes,
         });
-        if (timedOut) throw parserFailure('PDF_PARSER_TIMEOUT', { enforcement });
-        if (exceededMemory) throw new PdfDecompilerError('subprocess_memory_limit', 'PDF decomposition exceeded the memory threshold.', { enforcement });
-        return { result: await readExtractionWorkerResult({ output, exitCode, stderr, config, enforcement }), diagnostics: { enforcement } };
+        if (reason === 'timeout') throw parserFailure('PDF_PARSER_TIMEOUT', { enforcement });
+        if (reason === 'memory') throw new PdfDecompilerError('subprocess_memory_limit', 'PDF decomposition exceeded the memory threshold.', { enforcement });
+        if (config.debug && signal) console.error('[pdf-parser-worker] exit signal:', signal);
+        return { result: await readExtractionWorkerResult({ output, exitCode: code, stderr, config, enforcement }), diagnostics: { enforcement } };
     } finally {
-        clearTimeout(timer);
-        clearInterval(monitor);
         await fs.rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
 }
@@ -151,34 +193,18 @@ export async function runRenderSubprocess(pdfBytes, config, options) {
     const args = usePrlimit
         ? [`--as=${config.subprocessMemoryBytes}`, '--', process.execPath, ...boundedWasmFlags, worker, output, workerOptions]
         : [worker, output, workerOptions];
-    const child = spawn(command, args, workerSpawnOptions(usePrlimit));
-    let stderr = '';
-    let timedOut = false;
-    let exceededMemory = false;
-    let monitoring = false;
-    child.stderr.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-16_384); });
-    sendWorkerInput(child, pdfBytes);
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, Math.min(config.extractionTimeoutMs, 30_000));
-    const monitor = setInterval(async () => {
-        if (monitoring) return;
-        monitoring = true;
-        const bytes = await workingSet(child.pid);
-        if (bytes !== null && bytes > config.subprocessMemoryBytes) { exceededMemory = true; child.kill('SIGKILL'); }
-        monitoring = false;
-    }, 250);
     try {
-        const code = await new Promise((resolve, reject) => {
-            child.once('error', reject);
-            child.once('exit', resolve);
+        const { code, stderr, reason } = await runPdfWorker(command, args, pdfBytes, {
+            usePrlimit, timeoutMs: Math.min(config.extractionTimeoutMs, 30_000), memoryBytes: config.subprocessMemoryBytes,
         });
-        if (timedOut) throw new PdfDecompilerError('subprocess_timeout', 'Page rendering exceeded the wall-clock limit.');
-        if (exceededMemory) throw new PdfDecompilerError('subprocess_memory_limit', 'Page rendering exceeded the memory threshold.');
+        if (reason === 'timeout') throw new PdfDecompilerError('subprocess_timeout', 'Page rendering exceeded the wall-clock limit.');
+        if (reason === 'memory') throw new PdfDecompilerError('subprocess_memory_limit', 'Page rendering exceeded the memory threshold.');
         const payload = await fs.readFile(output, 'utf8').then(JSON.parse, () => null);
         if (code !== 0 || !payload?.ok) throw new PdfDecompilerError('render_failed', 'Page rendering failed.', config.debug ? { stderr, worker: payload?.error } : undefined);
-        return { ...payload.result, enforcement: { wallClock: 'hard-runtime-termination', imageDimension: 'hard-runtime-enforced', memory: usePrlimit ? 'operating-system-enforced' : 'monitored-best-effort-then-termination' } };
+        return { ...payload.result, enforcement: { wallClock: 'hard-runtime-termination', imageDimension: 'hard-runtime-enforced',
+            memory: usePrlimit ? 'operating-system-enforced-per-process' : 'monitored-best-effort-then-termination',
+            aggregateMemory: 'sampled-process-tree-working-set' } };
     } finally {
-        clearTimeout(timer);
-        clearInterval(monitor);
         await fs.rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
 }

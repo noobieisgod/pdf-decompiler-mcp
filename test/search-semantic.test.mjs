@@ -19,3 +19,21 @@ test('semantic ranking and reciprocal-rank fusion are deterministic with an inje
     assert.ok(!Object.keys(MODEL.files).some(name => /q8/i.test(name)));
     assert.equal(Object.values(MODEL.files).reduce((sum, file) => sum + file.bytes, 0), MODEL.expectedBytes);
 });
+
+test('semantic indexing bounds FP32 batches and preserves source order and ranking', async () => {
+    const elements = Array.from({ length: 71 }, (_, id) => ({ id: String(id), page: id + 1, text: `element ${id}` }));
+    const reference = async texts => texts.map(text => [Number(text.split(' ')[1]), 1]);
+    const calls = [];
+    const index = await buildSemanticIndex({ elements }, async texts => {
+        calls.push(texts.length);
+        return reference(texts);
+    });
+    assert.deepEqual(calls, [32, 32, 7]);
+    assert.deepEqual(index.documents.map(element => element.id), elements.map(element => element.id));
+    const embeddings = await reference(elements.map(element => element.text));
+    const unbatched = { ...index, documents: index.documents.map((element, i) => ({ ...element, embedding: embeddings[i] })) };
+    assert.deepEqual(index, unbatched);
+    assert.deepEqual(await searchSemantic(index, 'element 42', reference), await searchSemantic(unbatched, 'element 42', reference));
+    assert.deepEqual((await buildSemanticIndex({ elements: [] }, () => assert.fail('Embedded an empty index'))).documents, []);
+    await assert.rejects(buildSemanticIndex({ elements }, async () => []), /embedding count/);
+});
