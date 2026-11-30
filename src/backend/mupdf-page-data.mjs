@@ -100,6 +100,8 @@ export function readMupdfTableEvidence(document, pageNumber, viewport, selectBan
 
 const MAX_PAGE_VECTORS = 4096;
 const MAX_PAGE_GLYPHS = 50_000;
+const VECTOR_LIMIT_EXCEEDED = Symbol('vector_limit_exceeded');
+const GLYPH_LIMIT_EXCEEDED = Symbol('glyph_limit_exceeded');
 
 export function withMupdfPageVectors(document, pageNumber, viewport, handler) {
     const page = document.loadPage(pageNumber - 1);
@@ -111,12 +113,17 @@ export function withMupdfPageVectors(document, pageNumber, viewport, handler) {
         }
         structured = page.toStructuredText('vectors,preserve-spans');
         const vectors = [];
-        structured.walk({
-            onVector: ([left, top, r, b], flags) => {
-                if (vectors.length >= MAX_PAGE_VECTORS) return;
-                vectors.push([left - x, top - y, r - x, b - y, Boolean(flags.isStroked), Boolean(flags.isRectangle)]);
-            },
-        });
+        try {
+            structured.walk({
+                onVector: ([left, top, r, b], flags) => {
+                    if (vectors.length >= MAX_PAGE_VECTORS) throw VECTOR_LIMIT_EXCEEDED;
+                    vectors.push([left - x, top - y, r - x, b - y, Boolean(flags.isStroked), Boolean(flags.isRectangle)]);
+                },
+            });
+        } catch (err) {
+            if (err === VECTOR_LIMIT_EXCEEDED) return null;
+            throw err;
+        }
         if (!vectors.length) return null;
         let cachedWords = null;
         const readWords = () => {
@@ -128,27 +135,35 @@ export function withMupdfPageVectors(document, pageNumber, viewport, handler) {
                 if (word) words.push(word);
                 word = null;
             };
-            structured.walk({
-                onChar(character, _origin, font, _size, [x1, y1, x2, y2, x3, y3, x4, y4]) {
-                    font.destroy();
-                    if (++glyphs > MAX_PAGE_GLYPHS) return;
-                    if (/^\s$/u.test(character)) return flush();
-                    const left = Math.min(x1, x2, x3, x4) - x;
-                    const r = Math.max(x1, x2, x3, x4) - x;
-                    const top = Math.min(y1, y2, y3, y4) - y;
-                    const b = Math.max(y1, y2, y3, y4) - y;
-                    word ||= { text: '', box: [left, top, r, b] };
-                    word.text += character;
-                    const { box } = word;
-                    box[0] = Math.min(box[0], left);
-                    box[1] = Math.min(box[1], top);
-                    box[2] = Math.max(box[2], r);
-                    box[3] = Math.max(box[3], b);
-                },
-                endLine: flush,
-            });
-            flush();
-            cachedWords = words;
+            try {
+                structured.walk({
+                    onChar(character, _origin, font, _size, [x1, y1, x2, y2, x3, y3, x4, y4]) {
+                        font.destroy();
+                        if (++glyphs > MAX_PAGE_GLYPHS) throw GLYPH_LIMIT_EXCEEDED;
+                        if (/^\s$/u.test(character)) return flush();
+                        const left = Math.min(x1, x2, x3, x4) - x;
+                        const r = Math.max(x1, x2, x3, x4) - x;
+                        const top = Math.min(y1, y2, y3, y4) - y;
+                        const b = Math.max(y1, y2, y3, y4) - y;
+                        word ||= { text: '', box: [left, top, r, b] };
+                        word.text += character;
+                        const { box } = word;
+                        box[0] = Math.min(box[0], left);
+                        box[1] = Math.min(box[1], top);
+                        box[2] = Math.max(box[2], r);
+                        box[3] = Math.max(box[3], b);
+                    },
+                    endLine: flush,
+                });
+                flush();
+                cachedWords = words;
+            } catch (err) {
+                if (err === GLYPH_LIMIT_EXCEEDED) {
+                    cachedWords = [];
+                    return cachedWords;
+                }
+                throw err;
+            }
             return words;
         };
         return handler(vectors, readWords);

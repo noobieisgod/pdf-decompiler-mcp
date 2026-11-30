@@ -1,5 +1,5 @@
 import { normalizeBBox, unionBBoxes } from '../model/geometry.mjs';
-export { extractVectorTables } from './vector-lattice-tables.mjs';
+export { extractVectorTables, VECTOR_TABLE_LIMITS } from './vector-lattice-tables.mjs';
 
 const NUMBER = /^[+−-]?\(?\p{Sc}?\d[.,\d]*[%‰)]?$/u;
 const width = box => box[2] - box[0];

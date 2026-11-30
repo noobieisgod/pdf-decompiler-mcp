@@ -90,8 +90,10 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             ocrAttempted = true;
             ocrRegions.attempted += 1;
             try {
-                cachedFullCanvas = await renderFullPageCanvas();
                 const maxOcrDim = Math.min(maxImageDim ?? 1400, 1400);
+                const initialRenderDim = Math.max(maxOcrDim, maxOcrRetryDim);
+                const baseViewportDim = Math.max(viewport.width, viewport.height);
+                cachedFullCanvas = await renderFullPageCanvas(baseViewportDim > initialRenderDim ? initialRenderDim / baseViewportDim : 1);
                 const deadline = Date.now() + OCR_TIMEOUT_MS;
                 const retryScale = maxOcrRetryDim / Math.max(viewport.width, viewport.height);
                 let cropAttempted = false;
@@ -149,7 +151,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                         if (Date.now() >= deadline) break;
                         if (dimension < lastDimension * MIN_OCR_RESOLUTION_RETRY_SCALE) continue;
                         const retryScale = dimension / Math.max(viewport.width, viewport.height);
-                        const raster = retryScale > 1 ? renderFullPageCanvas(retryScale) : Promise.resolve(cachedFullCanvas);
+                        const raster = Math.max(cachedFullCanvas.width, cachedFullCanvas.height) < dimension ? renderFullPageCanvas(retryScale) : Promise.resolve(cachedFullCanvas);
                         const retry = await raster.then(canvas => recognize(scaleCanvas(canvas, dimension), isHighestResolution(dimension))).catch(() => null);
                         if (retry?.ok) {
                             ocrResult = retry;
@@ -199,10 +201,11 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             pageText = '(Visual content available through pdf_render_page)';
         } else {
             try {
-                const fullCanvas = cachedFullCanvas ?? await renderFullPageCanvas();
                 const fallbackMaxDim = pageProfile.textDensity >= ROUTE_TEXT_DENSITY
                     ? Math.min(maxImageDim ?? 1400, 1400)
                     : Math.min(maxImageDim ?? 960, 960);
+                const baseFallbackDim = Math.max(viewport.width, viewport.height);
+                const fullCanvas = cachedFullCanvas ?? await renderFullPageCanvas(baseFallbackDim > fallbackMaxDim ? fallbackMaxDim / baseFallbackDim : 1);
                 const scaledPageCanvas = scaleCanvas(fullCanvas, fallbackMaxDim);
                 const encodedPage = await encodePageImage(scaledPageCanvas, {
                     stage: 'visual-fallback-page',

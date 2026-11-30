@@ -1,12 +1,16 @@
 // Generalized vector table reconstruction for native PDF pages:
 // - Tier 1 (Lattice): Ruled horizontal + vertical grids and tiled cell rectangles,
-//   with missing-edge span detection (rowSpan / columnSpan), tall body-band subdivision,
-//   exclusive cell assignment, lazy MuPDF word splitting for packed multi-column spans
-//   (verified by exact NFC character conservation), and empty padding-column pruning.
+//   with missing-edge span detection (rowSpan / columnSpan), bounded tall body-band
+//   subdivision, exclusive O(log(R+C)) cell assignment, lazy MuPDF word splitting for
+//   packed multi-column spans (verified by exact NFC character conservation), and empty
+//   padding-column pruning.
 // - Tier 2 (Booktabs / Horizontal-Ruled): Aligned horizontal rule stacks with caption/gap
-//   splitting, body X-projection whitespace gutters + segmented-rule breakpoints,
-//   multi-line header collapsing (preserving spanning super-headers), and multi-column
-//   body-band subdivision.
+//   splitting, bounded body X-projection whitespace gutters + segmented-rule breakpoints,
+//   multi-line header collapsing (preserving spanning super-headers), and bounded
+//   multi-column body-band subdivision.
+//
+// Defensive bounds guarantee fail-soft fallback to native text/prose without dropping
+// source spans whenever dense vector graphics or oversized expanded grids exceed caps.
 
 import { normalizeBBox, unionBBoxes } from '../model/geometry.mjs';
 
@@ -14,9 +18,37 @@ const LINE_MAX_THICKNESS = 3.0;
 const SNAP_TOL = 2.5;
 const COL_MERGE_GAP = 3.0;
 
+export const VECTOR_TABLE_LIMITS = Object.freeze({
+    maxInputVectors: 4096,
+    maxRawSegments: 8192,
+    maxMergedLinesPerAxis: 1024,
+    maxComponents: 64,
+    maxLatticeCols: 35,
+    maxLatticeRows: 200,
+    maxBooktabsStackRules: 250,
+    maxBooktabsCols: 30,
+    maxBooktabsRows: 200,
+    maxTableCells: 4000,
+    maxProjectionBins: 4096,
+    maxTableSpan: 10_000,
+    maxTablesPerPage: 32,
+    maxPackedSpanExpansions: 512,
+});
+
 function medianValue(values, fallback) {
     const clean = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
     return clean.length ? clean[Math.floor(clean.length / 2)] : fallback;
+}
+
+function upperBoundIndex(sortedEdges, value) {
+    let lo = 0;
+    let hi = sortedEdges.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sortedEdges[mid] <= value) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo - 1;
 }
 
 function geometryJoinItems(lineItems) {
@@ -119,13 +151,19 @@ function mergeCollinear(segments, mergeGap = COL_MERGE_GAP) {
 }
 
 export function extractVectorPrimitives(vectors) {
+    if (!Array.isArray(vectors) || vectors.length > VECTOR_TABLE_LIMITS.maxInputVectors) {
+        return { hLines: [], vLines: [], truncated: true };
+    }
     const rawH = [];
     const rawV = [];
     const cellRects = [];
+    const exceedsRawBudget = () => (rawH.length + rawV.length) > VECTOR_TABLE_LIMITS.maxRawSegments;
+
     for (const [l, t, r, b, isStroked, isRectangle] of vectors) {
+        if (!Number.isFinite(l) || !Number.isFinite(t) || !Number.isFinite(r) || !Number.isFinite(b)) continue;
         const w = r - l;
         const h = b - t;
-        if (w < 0 || h < 0) continue;
+        if (w < 0 || h < 0 || w > VECTOR_TABLE_LIMITS.maxTableSpan || h > VECTOR_TABLE_LIMITS.maxTableSpan) continue;
         if (h <= LINE_MAX_THICKNESS && w >= 12) {
             rawH.push({ coord: (t + b) / 2, start: l, end: r });
         } else if (w <= LINE_MAX_THICKNESS && h >= 8) {
@@ -139,6 +177,7 @@ export function extractVectorPrimitives(vectors) {
                 rawV.push({ coord: r, start: t, end: b });
             }
         }
+        if (exceedsRawBudget()) return { hLines: [], vLines: [], truncated: true };
     }
     const filledRects = cellRects.filter(r => !r[4] && (r[2] - r[0]) < 450 && (r[3] - r[1]) < 120);
     if (filledRects.length >= 6) {
@@ -159,10 +198,11 @@ export function extractVectorPrimitives(vectors) {
                 rawH.push({ coord: b, start: l, end: r });
                 rawV.push({ coord: l, start: t, end: b });
                 rawV.push({ coord: r, start: t, end: b });
+                if (exceedsRawBudget()) return { hLines: [], vLines: [], truncated: true };
             }
         }
     }
-    return { hLines: mergeCollinear(rawH, COL_MERGE_GAP), vLines: mergeCollinear(rawV, COL_MERGE_GAP) };
+    return { hLines: mergeCollinear(rawH, COL_MERGE_GAP), vLines: mergeCollinear(rawV, COL_MERGE_GAP), truncated: false };
 }
 
 function segmentsIntersect(h, v, tol = SNAP_TOL) {
@@ -192,8 +232,8 @@ function groupVisualRows(items, medH) {
     });
     const rows = [];
     for (const item of sorted) {
-        const existing = rows.find(r => Math.abs(r[0].yTop - item.yTop) <= yTol);
-        if (existing) existing.push(item);
+        const last = rows.at(-1);
+        if (last && Math.abs(last[0].yTop - item.yTop) <= yTol) last.push(item);
         else rows.push([item]);
     }
     return rows.map(r => r.sort((a, b) => a.x - b.x));
@@ -297,7 +337,8 @@ function looksLikeProseGrid(rows) {
 }
 
 function expandPackedSpans(insideItems, xs, compV, readWords, medH) {
-    let wordsCache = null;
+    let wordsByY = null;
+    let expansionsAttempted = 0;
     const expanded = [];
     for (const item of insideItems) {
         const itemL = item.x;
@@ -305,21 +346,36 @@ function expandPackedSpans(insideItems, xs, compV, readWords, medH) {
         const itemTop = item.yTop;
         const itemBot = itemTop + (item.h || item.bbox?.height || medH);
         const tokens = item.str.trim().split(/\s+/);
-        const crossedRule = tokens.length >= 2 && xs.slice(1, -1).some(x =>
-            itemL < x - 2 && itemR > x + 2 && hasEdgeCoverage(compV, x, itemTop, itemBot, SNAP_TOL + 2));
+        const crossedRule = tokens.length >= 2
+            && expansionsAttempted < VECTOR_TABLE_LIMITS.maxPackedSpanExpansions
+            && xs.slice(1, -1).some(x => itemL < x - 2 && itemR > x + 2 && hasEdgeCoverage(compV, x, itemTop, itemBot, SNAP_TOL + 2));
         if (!crossedRule || !readWords) {
-            expanded.push(item);
+            expanded.push({ ...item, _sourceItem: item });
             continue;
         }
-        if (wordsCache === null) {
-            wordsCache = readWords() || [];
+        expansionsAttempted += 1;
+        if (wordsByY === null) {
+            const rawWords = readWords() || [];
+            wordsByY = rawWords
+                .map(w => ({ w, cy: (w.box[1] + w.box[3]) / 2, cx: (w.box[0] + w.box[2]) / 2 }))
+                .sort((a, b) => a.cy - b.cy);
         }
-        const matchedWords = wordsCache.filter(w => {
-            const [wl, wt, wr, wb] = w.box;
-            const wcx = (wl + wr) / 2;
-            const wcy = (wt + wb) / 2;
-            return wcx >= itemL - 2 && wcx <= itemR + 2 && wcy >= itemTop - 3 && wcy <= itemBot + 3;
-        });
+        // Binary search the Y-band [itemTop - 3, itemBot + 3] in O(log W + k)
+        const minY = itemTop - 3;
+        const maxY = itemBot + 3;
+        let lo = 0;
+        let hi = wordsByY.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (wordsByY[mid].cy < minY) lo = mid + 1;
+            else hi = mid;
+        }
+        const matchedWords = [];
+        for (let k = lo; k < wordsByY.length && wordsByY[k].cy <= maxY; k += 1) {
+            const entry = wordsByY[k];
+            if (entry.cx >= itemL - 2 && entry.cx <= itemR + 2) matchedWords.push(entry.w);
+        }
+        matchedWords.sort((a, b) => a.box[0] - b.box[0]);
         const normSpan = item.str.normalize('NFC').replace(/\s+/g, '');
         const normWords = matchedWords.map(w => w.text).join('').normalize('NFC').replace(/\s+/g, '');
         if (matchedWords.length >= 2 && normWords === normSpan) {
@@ -332,10 +388,11 @@ function expandPackedSpans(insideItems, xs, compV, readWords, medH) {
                     w: Math.max(0.5, wr - wl),
                     h: Math.max(1, wb - wt),
                     bbox: { x: wl, y: wt, width: Math.max(0.5, wr - wl), height: Math.max(1, wb - wt) },
+                    _sourceItem: item,
                 });
             }
         } else {
-            expanded.push(item);
+            expanded.push({ ...item, _sourceItem: item });
         }
     }
     return expanded;
@@ -379,6 +436,9 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
     const nH = hLines.length;
     const nV = vLines.length;
     if (nH < 2 || nV < 2) return [];
+    if (nH > VECTOR_TABLE_LIMITS.maxMergedLinesPerAxis || nV > VECTOR_TABLE_LIMITS.maxMergedLinesPerAxis) {
+        return [];
+    }
 
     const hVisited = new Uint8Array(nH);
     const vVisited = new Uint8Array(nV);
@@ -386,6 +446,7 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
 
     for (let i = 0; i < nH; i += 1) {
         if (hVisited[i]) continue;
+        if (components.length >= VECTOR_TABLE_LIMITS.maxComponents) break;
         const compH = [];
         const compV = [];
         const q = [['h', i]];
@@ -415,6 +476,7 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
 
     const tables = [];
     for (const comp of components) {
+        if (tables.length >= VECTOR_TABLE_LIMITS.maxTablesPerPage) break;
         const xs = clusterCoords(comp.v.map(l => l.coord), 3.0);
         const ys = clusterCoords(comp.h.map(l => l.coord), 3.0);
         if (xs.length < 3 || ys.length < 2) continue;
@@ -423,7 +485,8 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
         const top = ys[0];
         const bottom = ys.at(-1);
         if (right - left < 50 || bottom - top < 20) continue;
-        if (xs.length - 1 > 35 || ys.length - 1 > 200) continue;
+        if (right - left > VECTOR_TABLE_LIMITS.maxTableSpan || bottom - top > VECTOR_TABLE_LIMITS.maxTableSpan) continue;
+        if (xs.length - 1 > VECTOR_TABLE_LIMITS.maxLatticeCols || ys.length - 1 > VECTOR_TABLE_LIMITS.maxLatticeRows) continue;
 
         const insideItems = items.filter(item => {
             if (!item.str?.trim()) return false;
@@ -439,6 +502,7 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
         let finalYs = ys;
         if (ys.length <= 4) {
             const expandedYs = [ys[0]];
+            let exceededRowCap = false;
             for (let r = 0; r < ys.length - 1; r += 1) {
                 const bandTop = ys[r];
                 const bandBot = ys[r + 1];
@@ -448,10 +512,14 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
                 });
                 const visualRows = groupVisualRows(bandItems, medH);
                 if (visualRows.length >= 3 && (bandBot - bandTop) > medH * 3.5) {
+                    if (expandedYs.length + visualRows.length > VECTOR_TABLE_LIMITS.maxLatticeRows + 1) {
+                        exceededRowCap = true;
+                        break;
+                    }
                     const multiColRows = visualRows.filter(vr => {
                         const colsHit = new Set(vr.map(it => {
                             const cx = it.x + (it.w || 0) / 2;
-                            return xs.findIndex(x => x > cx) - 1;
+                            return upperBoundIndex(xs, cx);
                         }).filter(c => c >= 0 && c < nCols));
                         return colsHit.size >= 2;
                     });
@@ -465,14 +533,19 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
                 }
                 expandedYs.push(bandBot);
             }
+            if (exceededRowCap) continue;
             finalYs = expandedYs;
         }
 
         const nRows = finalYs.length - 1;
         if (nRows < 2 || nCols < 2) continue;
+        if (nRows > VECTOR_TABLE_LIMITS.maxLatticeRows || nRows * nCols > VECTOR_TABLE_LIMITS.maxTableCells) {
+            continue;
+        }
         const syntheticYSet = new Set(finalYs.filter(y => !ys.some(orig => Math.abs(orig - y) <= 2)));
 
         const visited = Array.from({ length: nRows }, () => new Uint8Array(nCols));
+        const cellGrid = Array.from({ length: nRows }, () => new Array(nCols).fill(null));
         const cellRectsList = [];
         for (let r = 0; r < nRows; r += 1) {
             for (let c = 0; c < nCols; c += 1) {
@@ -491,30 +564,35 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
                     if (!leftOk || !rightOk) break;
                     rEnd += 1;
                 }
+                const cellRect = { r, c, rEnd, cEnd, l: xs[c], rX: xs[cEnd + 1], t: finalYs[r], b: finalYs[rEnd + 1], items: [] };
                 for (let rr = r; rr <= rEnd; rr += 1) {
-                    for (let cc = c; cc <= cEnd; cc += 1) visited[rr][cc] = 1;
+                    for (let cc = c; cc <= cEnd; cc += 1) {
+                        visited[rr][cc] = 1;
+                        cellGrid[rr][cc] = cellRect;
+                    }
                 }
-                cellRectsList.push({ r, c, rEnd, cEnd, l: xs[c], rX: xs[cEnd + 1], t: finalYs[r], b: finalYs[rEnd + 1], items: [] });
+                cellRectsList.push(cellRect);
             }
         }
 
+        // O(log(nRows) + log(nCols)) direct cell-grid lookup with bounded 4pt edge clamp
+        const assignedSources = new Set();
         for (const item of workItems) {
             const cx = item.x + (item.w || item.bbox?.width || 0) / 2;
             const cy = item.yTop + (item.h || item.bbox?.height || medH) / 2;
-            let target = cellRectsList.find(cell => cx >= cell.l && cx < cell.rX && cy >= cell.t && cy < cell.b);
-            if (!target) {
-                let bestDist = Infinity;
-                for (const cell of cellRectsList) {
-                    const dx = cx < cell.l ? cell.l - cx : cx > cell.rX ? cx - cell.rX : 0;
-                    const dy = cy < cell.t ? cell.t - cy : cy > cell.b ? cy - cell.b : 0;
-                    const d = dx + dy;
-                    if (d < bestDist && d <= 4) {
-                        bestDist = d;
-                        target = cell;
-                    }
+            let ci = upperBoundIndex(xs, cx);
+            let ri = upperBoundIndex(finalYs, cy);
+            if (ci < 0 && left - cx <= 4) ci = 0;
+            else if (ci >= nCols && cx - right <= 4) ci = nCols - 1;
+            if (ri < 0 && top - cy <= 4) ri = 0;
+            else if (ri >= nRows && cy - bottom <= 4) ri = nRows - 1;
+            if (ri >= 0 && ri < nRows && ci >= 0 && ci < nCols) {
+                const target = cellGrid[ri][ci];
+                if (target) {
+                    target.items.push(item);
+                    assignedSources.add(item._sourceItem || item);
                 }
             }
-            if (target) target.items.push(item);
         }
 
         const gridRows = Array.from({ length: nRows }, () => new Array(nCols).fill(''));
@@ -562,7 +640,7 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
 
         const bbox = normalizeBBox(
             unionBBoxes(
-                [...insideItems.map(i => i.bbox).filter(Boolean), { x: left, y: top, width: right - left, height: bottom - top }],
+                [...[...assignedSources].map(i => i.bbox).filter(Boolean), { x: left, y: top, width: right - left, height: bottom - top }],
                 viewport?.width,
                 viewport?.height,
             ),
@@ -576,7 +654,7 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
             bbox,
             yTop: bbox.y,
             yBottom: bbox.y + bbox.height,
-            consumed: new Set(insideItems),
+            consumed: assignedSources,
         });
     }
     return tables;
@@ -589,11 +667,12 @@ function bandLooksLikeCaptionOrProseSeparator(bandItems, medH) {
     return /^(?:Table|Tab\.?)\s+\d+/i.test(text) && vRows.length <= 3;
 }
 
-function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
+function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, remainingTableBudget) {
+    if (remainingTableBudget <= 0 || hLines.length > VECTOR_TABLE_LIMITS.maxMergedLinesPerAxis) return [];
     const pageW = viewport?.width || 600;
     const pageH = viewport?.height || 800;
     const wideRules = hLines
-        .filter(h => (h.end - h.start) >= Math.max(80, pageW * 0.22))
+        .filter(h => (h.end - h.start) >= Math.max(80, pageW * 0.22) && (h.end - h.start) <= VECTOR_TABLE_LIMITS.maxTableSpan)
         .sort((a, b) => a.coord - b.coord);
     if (wideRules.length < 2) return [];
 
@@ -615,18 +694,26 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
 
     const stacks = [];
     for (const raw of rawStacks) {
-        if (raw.length < 2) continue;
+        if (raw.length < 2 || raw.length > VECTOR_TABLE_LIMITS.maxBooktabsStackRules) continue;
         const left = Math.min(...raw.map(r => r.start));
         const right = Math.max(...raw.map(r => r.end));
+        if (right - left > VECTOR_TABLE_LIMITS.maxTableSpan) continue;
+        // Pre-filter items in this stack's X/Y envelope once instead of scanning all page items per rule pair
+        const rawTop = raw[0].coord;
+        const rawBot = raw.at(-1).coord;
+        const stackItems = items.filter(it => {
+            if (!it.str?.trim() || alreadyConsumed.has(it)) return false;
+            const cx = it.x + (it.w || it.bbox?.width || 0) / 2;
+            const cy = it.yTop + (it.h || it.bbox?.height || medH) / 2;
+            return cx >= left - 4 && cx <= right + 4 && cy >= rawTop - 2 && cy <= rawBot + 2;
+        });
         let cur = [raw[0]];
         for (let i = 1; i < raw.length; i += 1) {
             const bTop = raw[i - 1].coord;
             const bBot = raw[i].coord;
-            const bItems = items.filter(it => {
-                if (!it.str?.trim() || alreadyConsumed.has(it)) return false;
-                const cx = it.x + (it.w || it.bbox?.width || 0) / 2;
+            const bItems = stackItems.filter(it => {
                 const cy = it.yTop + (it.h || it.bbox?.height || medH) / 2;
-                return cx >= left - 4 && cx <= right + 4 && cy > bTop + 1 && cy < bBot - 1;
+                return cy > bTop + 1 && cy < bBot - 1;
             });
             const isCaptionSep = bItems.length > 0 && bandLooksLikeCaptionOrProseSeparator(bItems, medH);
             const isEmptyWideGap = bItems.length === 0 && (bBot - bTop) >= Math.max(18, medH * 2.0);
@@ -642,12 +729,14 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
 
     const tables = [];
     for (const stack of stacks) {
-        if (stack.length < 2) continue;
+        if (tables.length >= remainingTableBudget) break;
+        if (stack.length < 2 || stack.length > VECTOR_TABLE_LIMITS.maxBooktabsStackRules) continue;
         const left = Math.min(...stack.map(r => r.start));
         const right = Math.max(...stack.map(r => r.end));
         const top = stack[0].coord;
         const bottom = stack.at(-1).coord;
-        if (bottom - top < 20) continue;
+        if (bottom - top < 20 || bottom - top > VECTOR_TABLE_LIMITS.maxTableSpan) continue;
+        if (right - left > VECTOR_TABLE_LIMITS.maxTableSpan) continue;
         if (stack.length === 2 && (bottom - top) > pageH * 0.72) continue;
 
         const regionItems = items.filter(item => {
@@ -678,7 +767,6 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
 
         const tableTop = bands[0].top;
         const tableBottom = bands.at(-1).bottom;
-        const usedItems = bands.flatMap(b => b.items);
 
         const bodyBands = bands.length >= 2 ? bands.slice(1) : bands;
         const allChunks = [];
@@ -695,12 +783,12 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
         if (allChunks.length < 4) continue;
 
         const spanW = right - left;
-        const step = 1.0;
-        const nBins = Math.max(10, Math.ceil(spanW / step));
+        const step = Math.max(1.0, spanW / VECTOR_TABLE_LIMITS.maxProjectionBins);
+        const nBins = Math.min(VECTOR_TABLE_LIMITS.maxProjectionBins, Math.max(10, Math.ceil(spanW / step)));
         const counts = new Int32Array(nBins);
         for (const ch of allChunks) {
-            const i0 = Math.max(0, Math.floor((ch.x - left) / step));
-            const i1 = Math.min(nBins - 1, Math.floor((ch.right - left) / step));
+            const i0 = Math.max(0, Math.min(nBins - 1, Math.floor((ch.x - left) / step)));
+            const i1 = Math.max(0, Math.min(nBins - 1, Math.floor((ch.right - left) / step)));
             for (let i = i0; i <= i1; i += 1) counts[i] += 1;
         }
 
@@ -740,12 +828,13 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
         gutters.sort((a, b) => a - b);
         const colStops = [left - 4, ...gutters, right + 4];
         const nCols = colStops.length - 1;
-        if (nCols < 2 || nCols > 30) continue;
+        if (nCols < 2 || nCols > VECTOR_TABLE_LIMITS.maxBooktabsCols) continue;
 
-        const colForX = cx => Math.max(0, Math.min(nCols - 1, colStops.findIndex(x => x > cx) - 1));
+        const colForX = cx => Math.max(0, Math.min(nCols - 1, upperBoundIndex(colStops, cx)));
 
         const logicalRows = [];
         let headerRowCount = 0;
+        let exceededRows = false;
         for (let bi = 0; bi < bands.length; bi += 1) {
             const band = bands[bi];
             const isHeader = bands.length >= 2 && bi === 0;
@@ -783,18 +872,28 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
             );
 
             if (shouldSubdivide) {
+                if (logicalRows.length + vRows.length > VECTOR_TABLE_LIMITS.maxBooktabsRows) {
+                    exceededRows = true;
+                    break;
+                }
                 for (const vr of vRows) {
                     logicalRows.push({ isHeader: false, items: vr, detectColSpan: false });
                 }
             } else {
                 logicalRows.push({ isHeader: false, items: band.items, detectColSpan: false });
             }
+            if (logicalRows.length > VECTOR_TABLE_LIMITS.maxBooktabsRows) {
+                exceededRows = true;
+                break;
+            }
         }
 
-        if (logicalRows.length < 2) continue;
+        if (exceededRows || logicalRows.length < 2) continue;
+        if (logicalRows.length * nCols > VECTOR_TABLE_LIMITS.maxTableCells) continue;
 
         const gridRows = [];
         const gridCells = [];
+        const assignedItems = new Set();
         for (const lr of logicalRows) {
             const rowVals = new Array(nCols).fill('');
             const rowCellItems = Array.from({ length: nCols }, () => []);
@@ -837,6 +936,9 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
             if (rowVals.some(Boolean)) {
                 gridRows.push(rowVals);
                 gridCells.push(cells);
+                for (const cItems of rowCellItems) {
+                    for (const it of cItems) assignedItems.add(it);
+                }
             }
         }
 
@@ -852,7 +954,7 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
         const pruned = pruneEmptyColumns(gridRows, gridCells);
         const bbox = normalizeBBox(
             unionBBoxes(
-                [...usedItems.map(i => i.bbox).filter(Boolean), { x: left, y: tableTop, width: right - left, height: tableBottom - tableTop }],
+                [...[...assignedItems].map(i => i.bbox).filter(Boolean), { x: left, y: tableTop, width: right - left, height: tableBottom - tableTop }],
                 viewport?.width,
                 viewport?.height,
             ),
@@ -867,7 +969,7 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
             bbox,
             yTop: bbox.y,
             yBottom: bbox.y + bbox.height,
-            consumed: new Set(usedItems),
+            consumed: assignedItems,
         });
     }
     return tables;
@@ -875,11 +977,15 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed) {
 
 export function extractVectorTables(vectors, items, viewport, readWords = null) {
     if (!vectors?.length || !items?.length) return { tables: [], nonTableItems: items || [] };
+    if (vectors.length > VECTOR_TABLE_LIMITS.maxInputVectors) {
+        return { tables: [], nonTableItems: items };
+    }
     const horizontalItems = items.filter(item => !item.vertical);
     if (horizontalItems.length < 4) return { tables: [], nonTableItems: items };
 
     const medH = medianValue(horizontalItems.map(i => i.h || i.bbox?.height), 10);
-    const { hLines, vLines } = extractVectorPrimitives(vectors);
+    const { hLines, vLines, truncated } = extractVectorPrimitives(vectors);
+    if (truncated) return { tables: [], nonTableItems: items };
 
     const lattice = extractLatticeTables(hLines, vLines, horizontalItems, viewport, medH, readWords);
     const consumed = new Set();
@@ -891,7 +997,14 @@ export function extractVectorTables(vectors, items, viewport, readWords = null) 
         h.coord >= t.yTop - 3 && h.coord <= t.yBottom + 3
         && h.start >= t.bbox.x - 5 && h.end <= t.bbox.x + t.bbox.width + 5));
 
-    const booktabs = extractBooktabsTables(remainingH, horizontalItems, viewport, medH, consumed);
+    const booktabs = extractBooktabsTables(
+        remainingH,
+        horizontalItems,
+        viewport,
+        medH,
+        consumed,
+        VECTOR_TABLE_LIMITS.maxTablesPerPage - lattice.length,
+    );
     for (const t of booktabs) {
         for (const it of t.consumed) consumed.add(it);
     }

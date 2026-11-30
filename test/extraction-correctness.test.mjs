@@ -7,7 +7,7 @@ import { extractPageContent } from '../src/extract/document.mjs';
 import { anchorLinkAnnotations } from '../src/extract/links.mjs';
 import { detectTables } from '../src/extract/tables.mjs';
 import { buildTextBlocks } from '../src/extract/text.mjs';
-import { extractVectorTables } from '../src/extract/vector-table.mjs';
+import { extractVectorTables, VECTOR_TABLE_LIMITS } from '../src/extract/vector-table.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { FigureElementSchema, LinkElementSchema, ParserErrorCodeSchema } from '../src/server/schemas.mjs';
 import { buildBandedTablePdf, buildCjkPdf, buildRightAlignedTablePdf, buildSyntheticPdf, buildVectorChartPdf } from './fixtures/generate-fixtures.mjs';
@@ -561,4 +561,80 @@ test('booktabs horizontal rules reconstruct tables with spanning headers and rej
     const newsRes = extractVectorTables(newsVectors, newsItems, viewport);
     assert.equal(newsRes.tables.length, 0);
     assert.equal(newsRes.nonTableItems.length, newsItems.length);
+});
+
+test('vector table bounds fail soft on dense vectors and oversized expanded grids without dropping source text', () => {
+    const span = (str, x, yTop, w, h = 6) => ({ str, x, yTop, w, h, bbox: { x, y: yTop, width: w, height: h } });
+
+    // 1. Dense input vectors (> maxInputVectors) fail soft immediately with 100% text preserved
+    const denseVectors = Array.from({ length: VECTOR_TABLE_LIMITS.maxInputVectors + 10 }, (_, i) => [20, 20 + i * 0.1, 500, 20.5 + i * 0.1, true, false]);
+    const smallItems = [span('A', 40, 40, 10), span('B', 200, 40, 10), span('1', 40, 60, 10), span('2', 200, 60, 10)];
+    const denseRes = extractVectorTables(denseVectors, smallItems, { width: 612, height: 792 });
+    assert.equal(denseRes.tables.length, 0);
+    assert.deepEqual(denseRes.nonTableItems, smallItems);
+
+    // 2. Dense stroked-rectangle amplification (4x segments > maxRawSegments) fails soft with 100% text preserved
+    const rectGrid = [];
+    for (let r = 0; r < 50; r += 1) {
+        for (let c = 0; c < 50; c += 1) {
+            rectGrid.push([20 + c * 10, 20 + r * 12, 29 + c * 10, 31 + r * 12, true, true]);
+        }
+    }
+    assert.ok(rectGrid.length <= VECTOR_TABLE_LIMITS.maxInputVectors && rectGrid.length * 4 > VECTOR_TABLE_LIMITS.maxRawSegments);
+    const rectRes = extractVectorTables(rectGrid, smallItems, { width: 612, height: 792 });
+    assert.equal(rectRes.tables.length, 0);
+    assert.deepEqual(rectRes.nonTableItems, smallItems);
+
+    // 3. Large synthetic expanded-row lattice grid (> maxLatticeRows) fails soft without dropping spans
+    const tallViewport = { width: 800, height: 4000 };
+    const tallVectors = [
+        [40, 20, 740, 20.5, true, false],
+        [40, 45, 740, 45.5, true, false],
+        [40, 3980, 740, 3980.5, true, false],
+        [40, 20, 40.5, 3980, true, false],
+        [390, 20, 390.5, 3980, true, false],
+        [740, 20, 740.5, 3980, true, false],
+    ];
+    const tallItems = [];
+    const totalRows = VECTOR_TABLE_LIMITS.maxLatticeRows + 40;
+    for (let r = 0; r < totalRows; r += 1) {
+        const y = 55 + r * 14;
+        tallItems.push(span(`Row${r}`, 55, y, 40, 8), span(`${r}.25`, 420, y, 30, 8));
+    }
+    const tallRes = extractVectorTables(tallVectors, tallItems, tallViewport);
+    assert.equal(tallRes.tables.length, 0);
+    assert.equal(tallRes.nonTableItems.length, tallItems.length);
+
+    // 4. Oversized booktabs (> maxBooktabsRows) and extreme-span rules fail soft cleanly
+    const booktabsRules = [
+        [40, 20, 740, 20.5, true, false],
+        [40, 45, 740, 45.5, true, false],
+        [40, 3980, 740, 3980.5, true, false],
+    ];
+    const booktabsRes = extractVectorTables(booktabsRules, tallItems, tallViewport);
+    assert.equal(booktabsRes.tables.length, 0);
+    assert.equal(booktabsRes.nonTableItems.length, tallItems.length);
+
+    // 5. Text-preservation invariant: every non-vertical span appears in either a table cell or nonTableItems (never dropped)
+    const normalViewport = { width: 600, height: 800 };
+    const normalVectors = [
+        [50, 100, 350, 100.5, true, false],
+        [50, 125, 350, 125.5, true, false],
+        [50, 150, 350, 150.5, true, false],
+        [50, 100, 50.5, 150, true, false],
+        [200, 100, 200.5, 150, true, false],
+        [350, 100, 350.5, 150, true, false],
+    ];
+    const mixedItems = [
+        span('Metric', 60, 108, 40), span('Value', 220, 108, 35),
+        span('Alpha', 60, 133, 35), span('42.5', 220, 133, 25),
+        span('Stray margin note', 360, 133, 90),
+    ];
+    const mixedRes = extractVectorTables(normalVectors, mixedItems, normalViewport);
+    assert.equal(mixedRes.tables.length, 1);
+    const tableText = mixedRes.tables.flatMap(t => t.rows.flat()).join(' ');
+    const nonTableText = mixedRes.nonTableItems.map(i => i.str).join(' ');
+    for (const item of mixedItems) {
+        assert.ok(tableText.includes(item.str) || nonTableText.includes(item.str), `Dropped span: ${item.str}`);
+    }
 });

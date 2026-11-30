@@ -134,3 +134,31 @@ Chronological record of substantive autonomous engineering sessions across agent
 - **Preserved unfinished work:** Draft offline worker & provider (`artifacts/ocr-eval-v1/provider-draft/rapidocr-worker.py` and `ocr-rapidocr.mjs`) preserved cleanly outside `src/` before pausing session.
 - **Validation performed:** `npm run check`, `npm run docs:check`, verified clean `git status` and CI green on `baa0301`.
 - **Recommended next action:** Wire the preserved bounded opt-in RapidOCR provider (`ocrEngine: 'tesseract' | 'rapidocr'`, default `'tesseract'`) into `src/`, validate negative controls, resource limits (`ocrThreads=2`), unit/integration tests, and end-to-end blind held-out OmniDocBench + scanned olmOCR results.
+
+---
+
+## 2026-11-30 16:56 +08:00 — Bounded Hardening Audit: Vector Table Caps, OCR Skip/Memory Fixes, and FinanceBench Deficit Diagnosis (`EXTRACTION_REVISION = 34`)
+
+- **Agent / Model:** Google Antigravity (started on Claude Opus 5.5 Medium, completed on Gemini 4 Neon High; UI quota percentages are not exposed to the agent runtime)
+- **Starting commit:** `ca47069` (`Document Priority A 40-page OCR evaluation and update shared session handoff`)
+- **Objective:** Execute a bounded hardening audit covering (1) worst-case bounds and text-preservation in vector lattice/booktabs reconstruction, (2) exact test-skip audit (`npm test` + `npm run test:ocr`) and reproduction of the historical OmniDocBench `subprocess_memory_limit` page, and (3) per-stage failure classification of all 15 misses on the 19 raw FinanceBench questions.
+- **Files changed:**
+  - Production code: `src/backend/mupdf-page-data.mjs`, `src/extract/vector-lattice-tables.mjs`, `src/extract/vector-table.mjs`, `src/extract/ocr.mjs`, `src/extract/page-processor.mjs`, `src/model/canonical.mjs` (`EXTRACTION_REVISION = 34`).
+  - Schemas: `schemas/pdf_document_info.output.schema.json`, `schemas/result-envelope.schema.json` (regenerated via `npm run schemas:generate`).
+  - Tests: `test/extraction-correctness.test.mjs` (added dense-vector, stroked-rect amplification, oversized expanded-row lattice/booktabs, and text-preservation invariant tests).
+  - Docs & shared infra: `docs/TABLE-EXPERIMENTS.md`, `docs/MCP-RETRIEVAL-EVALUATION.md`, `docs/ARCHITECTURE.md`, `HANDOFF.md`, `DEVELOPMENT-LOG.md`, `ROADMAP.md`.
+- **Audit findings & verified fixes:**
+  1. **Vector lattice & booktabs bounds (`vector-lattice-tables.mjs`, `mupdf-page-data.mjs`):**
+     - Found 7 concrete hazards: silent partial-vector truncation on >4,096 vectors, unbounded post-expansion `nRows`/`nRows*nCols`, `O(items × cells)` linear scan in lattice assignment, unbounded `nBins` on extreme spans, `O(R²)` `groupVisualRows`, unindexed `wordsCache.filter`, and potential span drops when `insideItems` included out-of-cell spans.
+     - Added abort-early fail-soft sentinels in `withMupdfPageVectors`, exported explicit `VECTOR_TABLE_LIMITS`, `O(log(R+C))` `cellGrid[r][c]` indexing, `O(1)` visual row grouping, Y-sorted binary search in `expandPackedSpans`, clamped projection bins, and exact `assignedSources` text preservation.
+     - Verified 600×25 (`15,000`-cell) tall expanded grid stress case dropped from `626.7 ms` to `13.9 ms` (`45×` faster) while failing soft with 100% text preserved; verified max real vector count across all 90 DEV olmOCR PDFs is `974`.
+  2. **Test skip audit & OmniDocBench memory failure (`ocr.mjs`, `page-processor.mjs`):**
+     - Verified all 15 skips in ordinary `npm test` are intentional gates (13 `PDF_DECOMPILER_TEST_OCR=1` tests + 2 Windows permission/symlink skips).
+     - Running `PDF_DECOMPILER_TEST_OCR=1 npm run test:ocr` caught a real masked regression in `OCR splits a scanned financial spread and cites the exact reported amounts` (TSMC page 64): rev 32 XY-Cut++ sliced purely numeric right-hand table columns into bare-number lines when `parseTsv` detected a wide whitespace gutter, failing `ocrTextLooksGood` on `--psm 3` and triggering a garbled `--psm 6` fallback. Requiring alphabetic prose (`>= 2` non-numeric letter tokens) on the right side of wide OCR gutters restored **22/22 pass (0 skipped)**.
+     - Reproduced the single OmniDocBench baseline `subprocess_memory_limit` failure (`jiaocaineedrop_jiaocai_needrop_en_3222.pdf`, `3.60 MiB`, bounds `7,606.5 × 10,756.5 pt`): `page-processor.mjs` rendered an 81.8-megapixel `scale = 1` canvas (>2 GiB RGBA copies) immediately before downscaling to `1,400 px`. Capping initial render scale on oversized-coordinate pages (`baseDim > initialRenderDim`) fixed it cleanly (`5.56 s`, `extractionMode: 'ocr'`, `8` elements, `0` warnings) under the unchanged 2 GiB worker memory cap.
+  3. **FinanceBench 19-question deficit diagnosis (`docs/MCP-RETRIEVAL-EVALUATION.md`):**
+     - Classified all 15 misses on the 19 raw questions: `0/15` missing extracted text (`99%–100%` unigram coverage on target pages), `0/15` 2,000-token truncation (`19/19` fit budget), `3/15` page-ranking formula (`00995`, `01198`, `01279` — exact 3 cases where `pypdf` BM25 beat `v4`), `1/15` page-vs-block dilution (`01346`, `elem=4`), `11/15` lexical vocabulary / `FYxx` gaps (missed by both Decompiler and `pypdf`).
+- **Rejected approaches:**
+  - Raising BM25 TF weight (`k1 = 1.2, b = 0.75`) to chase the 1 DEV formula miss (`00995`): rejected because DEV analysis already showed it regresses DEV topical precision (`9/9 -> 7/9`), and blind held-out cases (`01198`, `01279`) must not be tuned against.
+- **Validation performed:** `npm run schemas:generate`, `npm run check`, `npm run docs:check`, `npm test`, `PDF_DECOMPILER_TEST_OCR=1 npm run test:ocr`, `npm run test:local-pdfs`, `node scripts/test-local-pdfs.mjs corrective`, `npm run fixtures:verify`, `npm run evaluation:verify`, `npm run license:check`.
+- **Recommended next action:** Resume Priority A opt-in bounded RapidOCR provider integration (`artifacts/ocr-eval-v1/provider-draft/` -> `src/extract/`), followed by Priority C scanned table recovery and Priority D expanded head-to-head stdio MCP comparison.

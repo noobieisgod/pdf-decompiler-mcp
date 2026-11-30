@@ -66,6 +66,15 @@ Evaluated on the exact same frozen, disjoint 90-PDF development (`9e9d9437...`, 
   - *Overlapping cell assignment:* Assigning spans within `±1.5 pt` of a cell rectangle duplicated text into neighboring cells; switching to exclusive centroid/nearest-cell assignment plus exact-NFC-verified MuPDF word splitting fixed packed multi-column financial spans cleanly.
 - **Cache & schema invalidation:** `EXTRACTION_REVISION` bumped `32 -> 33` (`src/model/canonical.mjs`) and JSON schemas regenerated via `npm run schemas:generate`.
 
+### Bounds hardening and fail-soft audit (`EXTRACTION_REVISION = 34`)
+
+A follow-up worst-case audit of `src/extract/vector-lattice-tables.mjs` and `src/backend/mupdf-page-data.mjs` hardened vector reconstruction against dense vector graphics, synthetic row-expansion blowups, and text-loss edge cases:
+
+- **Abort-early MuPDF vector/glyph caps (`withMupdfPageVectors`):** Exceeding `4,096` vectors now aborts `structured.walk` immediately and returns `null` (failing soft to native text/borderless detection) rather than feeding a truncated prefix of a dense CAD/chart drawing; exceeding `50,000` glyphs in lazy `readWords()` aborts early and returns `[]`. Across all 90 DEV olmOCR PDFs, the maximum real table vector count was `974`.
+- **Explicit caps (`VECTOR_TABLE_LIMITS`):** Enforces `maxInputVectors = 4096`, `maxRawSegments = 8192` (preventing 4× stroked-rectangle segment amplification), `maxMergedLinesPerAxis = 1024`, `maxComponents = 64`, `maxLatticeCols = 35`, `maxLatticeRows = 200` (enforced both before and after synthetic body-band subdivision), `maxBooktabsStackRules = 250`, `maxBooktabsCols = 30`, `maxBooktabsRows = 200`, `maxTableCells = 4000`, `maxProjectionBins = 4096`, `maxTableSpan = 10_000`, `maxTablesPerPage = 32`, and `maxPackedSpanExpansions = 512`.
+- **Eliminated quadratic hotspots:** Replaced linear cell-list scanning (`O(items × cells)`) with `O(log(nRows) + log(nCols))` direct `cellGrid[r][c]` binary-search indexing, `O(R²)` `groupVisualRows` scanning with `O(1)` tail checks, and linear `wordsCache.filter` in `expandPackedSpans` with Y-sorted binary search. On a synthetic `600 × 25` (`15,000`-cell) tall expanded grid stress case, latency dropped from `626.7 ms` to `13.9 ms` (`45×` faster) while failing soft cleanly.
+- **Exact text-preservation invariant:** Tracks `assignedSources` on retained table cells so only spans actually placed in an accepted table are excluded from `nonTableItems`; any bound failure or out-of-cell span falls back cleanly to prose without dropping text.
+
 ## Open limitations
 
 - Purely borderless native tables without vector rules still rely on `detectTables`.

@@ -248,9 +248,12 @@ function parseTsv(value, geometry, mode) {
         }
         const text = [...lines.values()].map(line => {
             line.sort((a, b) => a.bbox.x - b.bbox.x || a.sourceIndex - b.sourceIndex);
-            if (line.some((word, index) => index >= 2 && index < line.length - 1
-                && word.bbox.x - line[index - 1].bbox.x - line[index - 1].bbox.width >= gutter)) {
-                linesCrossingGutter += 1;
+            const gutterSplit = line.findIndex((word, index) => index >= 2 && index < line.length - 1
+                && word.bbox.x - line[index - 1].bbox.x - line[index - 1].bbox.width >= gutter);
+            if (gutterSplit >= 0) {
+                const rightSide = line.slice(gutterSplit);
+                const rightHasProse = rightSide.filter(word => /\p{L}{2,}/u.test(word.text) && !NUMERIC_TOKEN.test(word.text)).length >= 2;
+                if (rightHasProse) linesCrossingGutter += 1;
             }
             return joinOcrWords(line);
         }).join('\n');

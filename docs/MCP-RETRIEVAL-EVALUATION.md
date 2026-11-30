@@ -114,3 +114,36 @@ Replacing unweighted `terms.size` with page-IDF-weighted distinct-term coverage 
 | Blind held-out (10) — Raw unmodified questions | R@5 1/10, MRR@5 0.0333 | R@5 4/10, MRR@5 0.1150 | **R@5 2/10, MRR@5 0.0700** (10/10 fit 2k budget) |
 
 An English-only plural/singular suffix fallback prototype improved raw blind held-out recall further (`R@5 4/10`, `MRR@5 0.2250`), but degraded exact topical precision (`R@5 7/9` on DEV topical queries when high-TF inflected terms displaced exact table headings) and introduced language-specific bias; it was rejected in favor of the pure language-agnostic IDF-coverage ranker. Natural-language vocabulary mismatch (e.g., `"working capital"` vs. `"current assets"` / `"current liabilities"`) remains a lexical retrieval boundary best addressed by agent query formulation or semantic/hybrid search.
+
+### Per-question deficit diagnosis across all 19 raw FinanceBench questions
+
+To separate extraction, budgeting, ranking-formula, block-vs-page, and vocabulary deficits on the 19 raw unmodified FinanceBench questions (`dev-9.json` + `blind-heldout-10.json`), every case was compared across: (a) Decompiler MCP compact `2,000`-token search (`BM25_SEARCH_REVISION = 4`, `v4`), (b) pure page-level Okapi BM25 (`k1 = 1.2, b = 0.75`) over Decompiler's own extracted text (`pureBM25`, isolating ranking formula from text extraction), (c) Decompiler element-level search (`elem`), and (d) `pypdf` BM25 (`pypdf`).
+
+| Split | Case ID | Filing | Target page(s) | Decompiler `v4` rank (`mcp`) | `pureBM25` (Decompiler text) | `elem` rank | `pypdf` top-5 | Unigram text coverage | Snip has num | Primary failure stage |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| DEV | `00005` | `CORNING_2022_10K` | 60 | 126 (0) | 131 | 256 | 0 | 100.0% | no | Lexical vocab gap (`working capital` vs balance sheet) + `FY2022` |
+| DEV | `00080` | `PAYPAL_2022_10K` | 61 | 114 (0) | 104 | 331 | 0 | 100.0% | yes | Lexical vocab gap (`working capital` vs balance sheet) + `FY2022` |
+| DEV | `00839` | `FOOTLOCKER_2022_8K...` | 2 | 8 (0) | 15 | 13 | 0 | 96%+ | yes | Lexical vocab gap (`previous` vs `previously`, boilerplate prose) |
+| DEV | `00995` | `AMD_2022_10K` | 4 | 11 (0) | 6 | 42 | 5 | 100.0% | n/a | Page ranking formula (`idfCoverage` TF weight) + `sells`/`FY22` |
+| DEV | `01911` | `MGMRESORTS_2022Q4` | 14 | 9 (0) | 9 | 15 | 0 | 100.0% | yes | Lexical vocab gap (`interest coverage ratio`) + `FY2022` |
+| DEV | `02049` | `JPMORGAN_2023Q2_10Q` | 85 | **1 (1)** | 1 | 1 | 1 | 100.0% | yes | **HIT** |
+| DEV | `04672` | `3M_2018_10K` | 58 | 137 (0) | 134 | 294 | 0 | 96%+ | yes | Lexical vocab gap (`fixed asset turnover`) + `FY2018` |
+| DEV | `04980` | `PEPSICO_2021_10K` | 63 | **5 (5)** | 7 | 12 | 0 | 100.0% | yes | **HIT** (Decompiler beats `pypdf` miss) |
+| DEV | `10285` | `BOEING_2018_10K` | 52 | 22 (0) | 18 | 167 | 0 | 99.0% | no | Lexical vocab gap (`fixed asset turnover`) + `FY2018` |
+| HO | `00222` | `AMD_2022_10K` | 56 | 120 (0) | 120 | 331 | 0 | 100.0% | yes | Lexical vocab gap (`quick ratio`) + `FY22` |
+| HO | `00382` | `MGMRESORTS_2022Q4` | 13 | **5 (5)** | 5 | 5 | 5 | 100.0% | yes | **HIT** |
+| HO | `00563` | `AMD_2022_10K` | 48 | **2 (2)** | 1 | 11 | 2 | 100.0% | no | **HIT** (snippet anchored on prose block vs adjacent table) |
+| HO | `00757` | `AMD_2022_10K` | 12 | 44 (0) | 53 | 30 | 0 | 100.0% | yes | Lexical vocab gap + `FY22` |
+| HO | `00917` | `AMD_2022_10K` | 43 | 16 (0) | 6 | 44 | 0 | 100.0% | yes | Page ranking + `FY22`/inflection mismatch |
+| HO | `01198` | `AMD_2022_10K` | 43 | 7 (0) | 5 | 16 | 5 | 95%+ | yes | Page ranking formula (`idfCoverage` TF weight vs pure Okapi BM25) |
+| HO | `01279` | `AMD_2022_10K` | 58 | 7 (0) | 4 | 8 | 4 | 100.0% | yes | Page ranking formula (`idfCoverage` TF weight vs pure Okapi BM25) |
+| HO | `01346` | `CORNING_2022_10K` | 24 | 13 (0) | 25 | **4** | 0 | 100.0% | no | Page-level vs block-level dilution (`elem` rank 4 hits top-5) |
+| HO | `01912` | `MGMRESORTS_2022Q4` | 3, 4 | 11 (0) | 11 | 12 | 0 | 95%+ | no | Lexical vocab gap + `FY2022` |
+| HO | `03029` | `3M_2018_10K` | 60 | 21 (0) | 22 | 24 | 0 | 95%+ | no | Lexical vocab gap / `expenditure` vs `expenditures` + `FY2018` |
+
+**Stage breakdown across the 15 misses (4 hits):**
+- **Missing extracted text (`0 / 15`):** All 19 target pages retained `99%–100%` of ground-truth evidence unigrams (checked directly on all 5 table-heavy target pages: `113/113`, `175/175`, `186/186`, `190/192`, `90/90`).
+- **2,000-token response truncation (`0 / 15`):** Every compact response fit all 5 hits within budget (`19/19`).
+- **Page-ranking formula (`3 / 15` — `00995`, `01198`, `01279`):** The exact 3 cases where `pypdf` BM25 hit top-5 (`pureBM25` over Decompiler's own extracted text similarly ranked them `6, 5, 4`), because `v4` prioritizes distinct-term `idfCoverage` (`2.0×`) over raw term-frequency repetition to keep `9/9` topical precision (whereas Decompiler `v4` beat `pypdf` on `04980`).
+- **Page-level vs. block-level dilution (`1 / 15` — `01346`):** Element-level search hit rank `4`, whereas both page-level rankers diluted the target block across the rest of page 24.
+- **Lexical vocabulary gap + `FY20xx`/`FYxx`/inflection mismatch (`11 / 15`):** Both Decompiler and `pypdf` BM25 missed all 11 because raw financial questions ask implicit ratios or fiscal-year shorthands absent from the statements. Because DEV analysis shows only 1 formula miss (`00995`) and higher TF weighting previously regressed DEV topical precision (`9/9 -> 7/9`), no ranking formula change was promoted on top of `BM25_SEARCH_REVISION = 4`.
