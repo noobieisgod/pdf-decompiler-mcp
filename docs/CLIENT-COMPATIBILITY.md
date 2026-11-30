@@ -5,17 +5,71 @@ Launching a process is not sufficient for a compatibility claim. Validation cove
 | Client | Version | Date | Platform | Level | Evidence |
 |---|---|---|---|---|---|
 | Official MCP TypeScript client | 2.4.0 | 2026-11-28 | Windows build 26200.9974, Node 22.23.5 and 24.14.1 | Automated | Discovery, tool schemas, structured content, bounded Markdown fallback, errors, resources, bounded inline images, cursors, partial work, stdio, and shutdown pass the repository tests |
-| MCP Inspector CLI | 2.0.0 | 2026-08-01 | Windows build 26200.8655, Node 24.14.1 | Partial automated | JSON `tools/list` succeeds over stdio and exposes all seven input and output schemas; interactive image, resource, large-result, and shutdown UI behavior is untested |
+| MCP Inspector CLI | 2.0.0 | 2026-08-01 | Windows build 26200.8655, Node 24.14.1 | Partial automated | JSON `tools/list` succeeded over stdio for the tool set at the tested revision. Interactive image, resource, large-result, and shutdown UI behavior is untested |
 | 2025-era raw stdio client | Protocol 2025-06-18 | 2026-08-02 | Windows build 26200.8655, Node 22.23.1 and 24.14.1 | Automated | Capability-free initialization, protocol-clean stdout, and clean shutdown pass `test/server-smoke.test.mjs` |
 | Claude Desktop | Unavailable | 2026-11-28 | Windows x64 | Untested | The bundle validated and its server ran through Codex, while Claude Desktop installation and UI behavior remain unverified |
-| Codex app-server | codex-cli 0.144.4 | 2026-11-28 | Windows build 26200.9974, Node 24.14.1 | Partial automated | The packaged server exposed all seven tool schemas and passed partial extraction, compact Markdown, a bounded continuation, inline PNG, resource read, structured error, and clean shutdown. Desktop UI behavior remains unverified |
+| Codex app-server | codex-cli 0.144.4 | 2026-11-28 | Windows build 26200.9974, Node 24.14.1 | Partial automated | The prior packaged server exposed tool schemas and passed partial extraction, compact Markdown, a bounded continuation, inline PNG, resource read, structured error, and clean shutdown. Desktop UI behavior remains unverified |
 
 `automated` means a repeatable repository test. `manual` means all relevant behaviors were exercised by a person and recorded. `partial` lists the exact subset tested. `untested` makes no compatibility claim.
 
 Before claiming compatibility with a desktop client, record its exact version and date and exercise every behavior in the opening paragraph. Releases can include a verified server and preview bundles for clients whose UI checks are incomplete. Mark the scope and limitations in the release notes.
 
-Windows is the blocking validation platform for this corrective effort. macOS, Linux, and Linux OCR run in a separate best-effort workflow whose badge reports failures independently from Windows CI. No current compatibility claim is made for those platforms until a dated successful matrix is recorded here. Their filesystem, native-memory, locking, packaging, OCR, and stdio behavior remains unverified.
+Windows Node 22 and 24 are the blocking package platforms. The Ubuntu and macOS Node 22 and 24 matrix and Linux Tesseract checks passed for `bdeedd7` on 2026-11-30. This records automated server coverage. Clean-machine MCPB and desktop UI results remain pending. [Compatibility CI](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46421769944)
 
 Image behavior is request driven, not inferred from a nonexistent generic client capability. `auto` returns a resource link and text URI. A client profile may explicitly request inline content after that client has been tested.
 
 Inspector 1.0.0 was also attempted on 2026-08-01. Its package emitted an official v1 deprecation notice and the connection closed before discovery, so it is not listed as compatible.
+
+## Manual Windows checks for the 3.3.0 candidate
+
+Run from the checkout that built the candidate. Compare the artifact hashes with `artifacts/package-verification-3.3.0/checksums.sha256`. Use the synthetic `text.pdf` fixture so only test content reaches the desktop client.
+
+```powershell
+$artifacts = (Resolve-Path artifacts/package-verification-3.3.0).Path
+$testRoot = Join-Path $env:TEMP ('pdf-decompiler-rc-' + [guid]::NewGuid().ToString('N'))
+$pdfs = (New-Item -ItemType Directory -Path (Join-Path $testRoot pdfs) -Force).FullName
+Copy-Item test/fixtures/generated/text.pdf $pdfs
+Get-FileHash (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz'), (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.mcpb')
+```
+
+### Codex
+
+1. Install the tarball in the isolated test directory, run `doctor`, and register the local stdio entry point under a test name.
+
+   ```powershell
+   $install = Join-Path $testRoot npm
+   npm.cmd install --prefix $install (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz')
+   $entry = Join-Path $install 'node_modules/pdf-decompiler-mcp/src/index.mjs'
+   node $entry doctor --cache-mode none --allow-root $pdfs
+   codex mcp add pdf-decompiler-rc -- node $entry --cache-mode none --allow-root $pdfs
+   ```
+
+2. Restart the Codex desktop client, start a fresh Codex task, and verify discovery for `pdf-decompiler-rc` using the MCP settings or `/mcp`. Run the common tool checks below through the desktop client. Remove the test configuration afterward with `codex mcp remove pdf-decompiler-rc`. [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp)
+
+### Claude Desktop
+
+1. Preflight the bundle's own entry point in an isolated directory.
+
+   ```powershell
+   $bundle = Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.mcpb'
+   $unpacked = Join-Path $testRoot mcpb-preflight
+   node node_modules/@anthropic-ai/mcpb/dist/cli/cli.js unpack $bundle $unpacked
+   node (Join-Path $unpacked 'src/index.mjs') doctor --cache-mode none --allow-root $pdfs
+   ```
+
+2. In **Settings → Desktop app**, manage **Extensions**, open **Advanced settings**, and choose **Install Extension**. In older settings layouts, open **Extensions** directly. Select the candidate MCPB and allow only `$pdfs`. If a prior PDF Decompiler extension is active, disable it during the test. Verify discovery in a fresh chat and run the common tool checks below. Disable the candidate afterward and restore the previous configuration. [Claude Desktop extension instructions](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
+
+### Common tool checks
+
+1. Confirm `doctor` passes Node, allow-root, and startup checks. Confirm the client discovers all eight tools listed in the [README](../README.md#eight-composable-tools).
+2. Open `$pdfs\text.pdf` through `pdf_open` with `ocrPolicy: "off"`. Use the returned `documentId` and `extractionFingerprint` in subsequent calls. Save the `sourceId` for `pdf_close`.
+3. Call `pdf_search` for `Heading Alpha` and check for a citation to `page:1`. Call `pdf_get_pages` with `pages: [1]`, `mode: "text"`, and `outputFormat: "markdown"`. Verify `Heading Alpha deterministic retrieval` appears in structured content.
+4. Call `pdf_render_page` for page 1 with `format: "png"`, `maxDimension: 128`, and `imageDelivery: "inline"`. Verify PNG rendering. Repeat with `imageDelivery: "resource"` and verify that the client can follow the returned URI and display the matching image. Record any limitation separately for inline and resource delivery.
+5. Call `pdf_render_page` for page 2 of the same document. Verify a structured `page_unavailable` error. Call `pdf_close` with the document identity and `sourceId`. Verify the close confirmation, then quit the desktop client and check that its candidate server process exits cleanly.
+
+Record the client version, date, package checksum, OS/architecture, and each outcome. Mark unsupported or hidden behavior as `partial` with the observed limitation.
+
+| Client | Version / date | Artifact SHA-256 | Install / doctor / discovery | Search / pages | Inline / resource | Error / shutdown | Result and limitations |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Codex desktop | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| Claude Desktop | Pending | Pending | Pending | Pending | Pending | Pending | Pending |

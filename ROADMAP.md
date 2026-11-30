@@ -1,5 +1,10 @@
 # Roadmap and Decision Gates
 
+## 3.3.0 Release Candidate
+
+- Automated release gates and both live OCR integrations passed locally. The sibling benchmark kit preserves the Tesseract baseline and supports opt-in RapidOCR with isolated outputs and recorded model hashes.
+- Pending gates are full official benchmark results, manual Codex and Claude Desktop checks, and clean-machine Windows MCPB validation. Record the results before rebuilding and verifying the final release commit. [Desktop checklist](docs/CLIENT-COMPATIBILITY.md#manual-windows-checks-for-the-330-candidate) · [Release procedure](docs/RELEASE.md)
+
 ## Post-Baseline Development Priorities
 
 Current official extraction baselines (`4d342e4f9f5696a87362e584b9dc2f95a96aa9e6`): **26.0% ± 0.9 pp** on olmOCR-Bench (1,403 predictions; 128 empty; 5,328 of 6,237 failures on nonempty pages) and **22.0118/100** on OmniDocBench v1.6 (1,651 predictions; 456 empty; text similarity 53.77%, reading-order 50.05%, formula CDM 8.19%, table TEDS 4.08%).
@@ -52,7 +57,7 @@ These foundational release gates remain permanently enforced across all iteratio
 - Security: deny-by-default path roots, DNS-pinned HTTPS, subprocess isolation, sanitized errors, no telemetry.
 - Cache: content-addressed generations, privacy modes, permissions, locks, leases, corruption recovery, LRU, deletion verification.
 - Retrieval: persisted BM25, optional pinned FP32 semantic search, BM25 fallback, RRF.
-- MCP: exactly seven tools, structured envelopes, citations, read-only resources, explicit image delivery.
+- MCP: eight tools, structured envelopes, citations, read-only resources, and explicit image delivery.
 - Budgets and cursors: deterministic continuations, hard ceilings, signed query-digest cursors, key rotation.
 - Compatibility: automated SDK and Inspector evidence; manual Claude Desktop and Codex rows remain a release gate.
 - Packaging: isolated npm and MCPB stages, schema 0.4 validation, SBOM, checksums, file-list inspection.

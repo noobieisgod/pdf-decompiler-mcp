@@ -15,7 +15,7 @@ Local-first describes this MCP server, not necessarily the entire AI stack. Your
 - Search a PDF without loading every page into model context.
 - Retrieve cited paragraphs, headings, tables, links, annotations, and Markdown.
 - Start in low-token text mode, then request figures or page renders only when needed.
-- Process scans with optional local Tesseract OCR.
+- Read image-only scans locally with Tesseract or opt-in RapidOCR.
 - Keep PDF parsing, OCR, indexing, and cache storage local with no server telemetry.
 - Handle large documents with hard budgets and resumable cursors.
 
@@ -27,6 +27,7 @@ For most users, setup is three steps: install the server, run `doctor`, and conn
 - Windows 10/11 (Older versions remain untested)
 - npm 10 or newer.
 - Optional Tesseract executable on `PATH` for OCR.
+- Optional RapidOCR Python environment with local PP-OCRv6 Small model files.
 - Optional `@huggingface/transformers@4.2.0` peer dependency for semantic retrieval.
 
 Windows release checks run on Node.js 22 and 24. GitHub Actions runs macOS and Linux tests in a separate best-effort workflow.
@@ -50,6 +51,8 @@ For image-only scans, install Tesseract and restart the desktop app so it picks 
 ```powershell
 winget install --id UB-Mannheim.TesseractOCR --exact --source winget --accept-package-agreements --accept-source-agreements
 ```
+
+The 3.3.0 candidate also supports RapidOCR as an opt-in offline CPU provider. Supply the Python executable that has RapidOCR, ONNX Runtime, and the local detector, recognizer, and angle classifier. Tesseract remains the default. [OCR configuration](docs/CONFIGURATION.md)
 
 ## Connect a Windows desktop app
 
@@ -84,7 +87,7 @@ See the official [ChatGPT and Codex MCP guide](https://learn.chatgpt.com/docs/ex
 The preview MCPB bundles Windows x64 dependencies. Its server passed protocol checks, and installation in Claude Desktop is unverified.
 
 1. Download [`pdf-decompiler-mcp-3.2.0.mcpb`](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.2.0/pdf-decompiler-mcp-3.2.0.mcpb).
-2. Open **Settings**, select **Extensions**, then open **Advanced settings**.
+2. In **Settings → Desktop app**, manage **Extensions**, then open **Advanced settings**. In older layouts, open **Extensions** directly from **Settings**.
 3. Select **Install Extension**, choose the downloaded MCPB file, and select the folders Claude may access when prompted.
 4. Start a new conversation. If the tools do not appear, fully quit and reopen Claude Desktop, then check the **Connectors** menu beside the chat input.
 
@@ -148,7 +151,7 @@ The legacy `extract_pdf_content` tool has been removed and is not aliased. See [
 
 Every element, citation, asset, render, canonical export, and `pdf-decompiler://` resource URI carries the extraction fingerprint. A reference from another generation returns a structured stale-reference error. Active cached generations are immutable and protected by leases during retrieval, rendering, rebuilds, deletion, and eviction.
 
-Canonical format version 4 and extraction revision 26 preserve displayed-page geometry, recover tagged table cells, order native vertical Japanese columns, and validate multilingual OCR on upright and rotated scans. Earlier extraction caches are regenerated. Public bboxes use PDF points after CropBox and rotation, with a top-left origin. Link text is string or null, internal destinations are structured, and annotation subtype, content, geometry, authorship, dates, color, flags, and reply provenance are retained where available. Blocks represent headings, text, ordered or unordered lists, and code independently from native or OCR origin. Image-region OCR references its canonical figure. Page OCR reports accepted, partial, rejected, or not-attempted region status, and rejected text is not indexed or returned. Reading-order, table, OCR-confidence, and link-overlap thresholds are named internal heuristics, not public constants.
+Canonical format version 4 and extraction revision 35 preserve displayed-page geometry, recover tagged table cells, order native vertical Japanese columns, and support optional RapidOCR and ruled scanned-table extraction. Earlier extraction caches are regenerated. Public bboxes use PDF points after CropBox and rotation, with a top-left origin. Link text is string or null, internal destinations are structured, and annotation subtype, content, geometry, authorship, dates, color, flags, and reply provenance are retained where available. Blocks represent headings, text, ordered or unordered lists, and code independently from native or OCR origin. Image-region OCR references its canonical figure. Page OCR reports accepted, partial, rejected, or not-attempted region status, and rejected text is not indexed or returned. Reading-order, table, OCR-confidence, and link-overlap thresholds are internal heuristics.
 
 Raster and vector content share one bounded PDF.js operator inspection. Vector bounds may be conservative and are labeled exact, approximate, or unknown. Meaningful vector-only pages are never blank. Uncertain visual pages emit `visual_unknown` and expose a deferred, budgeted, generation-bound render without eager full-page rendering during decomposition.
 
@@ -250,7 +253,7 @@ npm run benchmark
 npm run package:verify -- artifacts\package-verification
 ```
 
-Forty-four deterministic fixtures are generated from source with hashes, intended features, expected classifications, geometry requirements, warnings, errors, and licensing metadata. They contain no third-party document content.
+Forty-seven deterministic fixtures are generated from source with hashes, intended features, expected classifications, geometry requirements, warnings, errors, and licensing metadata. They contain no third-party document content.
 
 The [`evaluation/`](evaluation/) corpus adds two licensed real-world PDFs covering biography, photographs, OCR, technical documentation, screenshots, code, links, and tables. TSMC's 94-page 2024 Annual Report is referenced as a download-only third sample because its site terms do not grant republication rights. Download it from the official page and save it as `evaluation/pdfs/Heavy Test One.pdf`, then run `npm run test:local-pdfs`. All evaluation PDFs remain excluded from npm and MCPB packages.
 
@@ -262,7 +265,7 @@ Benchmark output reports one observed cold open, warm open, and search measureme
 
 ## Packaging and release status
 
-The repository can build and inspect an npm tarball and MCPB bundle, generate SHA-256 checksums, and produce an SPDX SBOM without publishing. GitHub Releases provides the verified npm tarball and a Windows x64 MCPB preview. `package.json` remains private. npm registry publication requires separate authorization and an npm name ownership check.
+GitHub Releases currently provides the v3.2.0 tarball and Windows x64 MCPB preview. The 3.3.0 candidate builds locally as `pdf-decompiler-mcp-3.3.0.tgz` and `pdf-decompiler-mcp-3.3.0.mcpb`, with SHA-256 checksums and an SPDX SBOM. Full benchmarks and manual desktop verification are release gates. `package.json` remains private. npm registry publication requires separate authorization and a name ownership check.
 
 See [`docs/PROVENANCE.md`](docs/PROVENANCE.md) for the ownership confirmation and MuPDF source archive, and [`docs/RELEASE.md`](docs/RELEASE.md) for release verification.
 

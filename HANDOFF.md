@@ -1,8 +1,10 @@
 # Handoff
 
-**Last updated:** 2026-11-30 (OpenAI Codex / GPT-6, reliability and stdio retrieval milestones)
+**Last updated:** 2026-11-30 (OpenAI Codex / GPT-6, 3.3.0 release candidate)
 
 **Active branch:** `main`
+
+**Candidate:** Based on `bdeedd7`, extraction revision 35. Local release gates and both live OCR suites passed. The sibling official benchmark kit now isolates each SHA and OCR configuration. Three scanned PDFs yielded 2/3 Tesseract accepts with one retained empty prediction and 3/3 RapidOCR accepts. Full benchmark scoring and manual desktop checks are pending. Candidate packages, SBOM, MuPDF source, checksums, and the commit receipt are under `artifacts/package-verification-3.3.0/`.
 
 **Verified reliability commit:** `9c21459` (`EXTRACTION_REVISION = 35`). [Windows CI](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46418318391), [Compatibility](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46418318170)
 
@@ -14,7 +16,7 @@
 
 | Boundary | Key Files | Role |
 | --- | --- | --- |
-| Entry & MCP server | `src/index.mjs`, `src/server/create-server.mjs`, `src/server/schemas.mjs` | 7 stdio MCP tools, structured envelopes, resource URIs, `doctor` (supports `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`) |
+| Entry & MCP server | `src/index.mjs`, `src/server/create-server.mjs`, `src/server/schemas.mjs` | 8 stdio MCP tools, structured envelopes, resource URIs, `doctor` (supports `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`) |
 | Backends | `src/backend/hybrid-document-backend.mjs`, `mupdf-runtime.mjs`, `mupdf-page-data.mjs`, `pdfjs-backend.mjs` | Hybrid MuPDF + PDF.js text, geometry, struct tree, abort-early bounded page vectors (`withMupdfPageVectors`), rendering |
 | Worker isolation & limits | `src/runtime/document-manager.mjs`, `extract-worker.mjs`, `render-worker.mjs`, `subprocess.mjs`, `parser-errors.mjs` | Isolated child extraction/rendering, deadlines, memory caps, sanitized codes |
 | Routing & page processing | `src/extract/router.mjs`, `page-processor.mjs`, `document.mjs`, `headers-footers.mjs` | Page profiling, `filtered`/`native`/`ocr`/`visual_fallback` routing, RapidOCR session lifecycle, oversized-page render-scale cap, boilerplate stripping |
@@ -49,8 +51,8 @@
 
 Windows, Ubuntu and macOS confirmed timeout and aggregate-memory descendant cleanup on Node 22 and 24. Ubuntu Node 22 also passed a rerun of `46413651794` on the original commit. The first failure's cause remains unknown. The second milestone fixed actual stdio output validation for semantic-only hits and rejected page RRF and numeric-row replacement after DEV and hash-disjoint validation. See [development log](DEVELOPMENT-LOG.md) and [retrieval results](docs/MCP-RETRIEVAL-EVALUATION.md#native-fp32-stdio-follow-up).
 
-1. **Full Official Benchmark Re-Runs (Unblocked — Part A Passed):**
-   - Run full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 benchmarks on `EXTRACTION_REVISION = 35` comparing (a) default `ocrEngine: 'tesseract'` (original benchmark config) and (b) opt-in `ocrEngine: 'rapidocr'` (`ocrThreads: 2`).
+1. **3.3.0 release gates:**
+   - Collect the user's two 1,403-page olmOCR-Bench runs and optional 1,651-page OmniDocBench v1.6 RapidOCR run from the sibling kit. Use the SHA in `candidate-commit.txt` and the kit README commands. Record full scores and [manual desktop results](docs/CLIENT-COMPATIBILITY.md#manual-windows-checks-for-the-330-candidate), then follow the [release procedure](docs/RELEASE.md) to rebuild and verify the exact future release commit. Publication requires separate authorization.
 2. **Hybrid/Semantic Retrieval Efficiency (Priority D Phase 3):**
    - Keep FP32 and 32-element batches. Use a fresh development sample to justify candidate reranking or source-aligned snippets before another unseen trial. Save native wire bytes and check computed answers against their source operands. The page RRF prototype increased the number of returned cited pages but did not improve held-out recall or snippet evidence.
 3. **Investigate `headers_footers` Regression (`42.2% -> 35.1%` on full olmOCR-Bench):**

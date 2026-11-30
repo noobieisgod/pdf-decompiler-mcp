@@ -12,8 +12,11 @@ Local file access is denied by default until at least one allow root is configur
 | `PDF_DECOMPILER_MAX_PAGES` | `5000` | Hard page-count limit |
 | `PDF_DECOMPILER_MAX_DECOMPRESSED_BYTES` | `536870912` | Hard accepted decompressed page-output limit |
 | `PDF_DECOMPILER_EXTRACTION_TIMEOUT_MS` | `50000` | Child-process wall-clock deadline |
-| `PDF_DECOMPILER_SUBPROCESS_MEMORY_BYTES` | `2147483648` | Native-process memory threshold |
+| `PDF_DECOMPILER_SUBPROCESS_MEMORY_BYTES` | `2147483648` | Sampled aggregate worker-tree RSS threshold. Linux also applies this value per process via `prlimit --as` where available |
 | `PDF_DECOMPILER_OCR_POLICY` | `auto` | `auto`, `off`, or `required` |
+| `PDF_DECOMPILER_OCR_ENGINE` | `tesseract` | Select `tesseract` or opt-in `rapidocr` |
+| `PDF_DECOMPILER_RAPIDOCR_PYTHON` | unset | Python executable in the local RapidOCR environment. An unset value allows executable discovery |
+| `PDF_DECOMPILER_OCR_THREADS` | `2` | RapidOCR ONNX intra-op thread count from 1 to 4 |
 | `PDF_DECOMPILER_OCR_LANGUAGES` | `eng` | Up to eight locally installed Tesseract language codes joined with `+`, such as `deu+eng` |
 | `PDF_DECOMPILER_CACHE_MODE` | `persistent` | `persistent`, `ephemeral`, or `none` |
 | `PDF_DECOMPILER_CACHE_DIR` | platform user cache | Persistent cache parent |
@@ -35,9 +38,13 @@ Local file access is denied by default until at least one allow root is configur
 
 Boolean variables accept `1` or `true`.
 
-The executable also accepts `--allow-root`, `--deny-root`, `--cache-mode`, `--cache-directory`, `--ocr-languages`, `--unrestricted-local-access`, `--allow-unc`, and `--debug`. Multiple roots may follow one root option until the next option. The MCPB manifest uses this form so the host can pass user-selected directories without weakening the default policy.
+The executable also accepts `--allow-root`, `--deny-root`, `--cache-mode`, `--cache-directory`, `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`, `--ocr-languages`, `--unrestricted-local-access`, `--allow-unc`, and `--debug`. Multiple roots may follow one root option until the next option. The MCPB manifest uses this form so the host can pass user-selected directories without weakening the default policy.
 
 Run `tesseract --list-langs` to see installed OCR models. Set `--ocr-languages deu+eng` or the environment equivalent for German and English scans. Language order can affect recognition. If an explicitly selected language pack is missing, opens with OCR enabled return `ocr_language_unavailable`. Install the optional `osd` model to recover text from sideways and upside-down scans. Restart the server after installing additional models and reopen previously extracted PDFs with `refresh: true`. Native text stays available with `ocrPolicy: "off"`.
+
+To check an offline RapidOCR environment, run `pdf-decompiler-mcp doctor --ocr-engine rapidocr --rapidocr-python <python-executable> --ocr-threads 2`. The environment supplies RapidOCR, ONNX Runtime, PP-OCRv6 Small detection and recognition weights, and the angle classifier. RapidOCR uses these model files independently of Tesseract's language packs. When OCR cannot recover a page, inspect the reported visual fallback or OCR status.
+
+Windows and macOS sample the aggregate working set and request tree termination at the threshold. Sampling can miss peaks between polls. On supported Linux hosts, inherited `prlimit --as` is a separate operating-system per-process address-space ceiling. Shared pages can contribute to more than one process's working set.
 
 Example:
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.3.0 (release candidate)
 
 - Index source spans during text layout to avoid repeated scans on dense pages.
 - Reuse formatted Markdown fragments for both budget checks and paged output.
@@ -10,6 +10,12 @@
 - Confirm an unread digit with a single-line OCR pass while retaining the scanned table's uncertainty warning.
 - Open PDFs whose latest cross-reference section is empty and links to a previous section.
 - Fit more search results in tight budgets with opt-in compact citations.
+- Improve reading order on dense, multi-column pages and recover ruled and borderless native tables with source coordinates.
+- Offer optional offline RapidOCR with locally installed PP-OCRv6 Small models. Keep Tesseract as the default.
+- Recover ruled scanned tables with grid and booktabs layouts.
+- Sample aggregate parser and OCR worker memory and terminate descendants on timeout or a sampled violation.
+- Batch pinned FP32 embeddings and return schema-valid semantic-only search results.
+
 ## 3.2.0
 
 - Restore cached documents without decoding figures. Read and verify each image when its resource is requested.
