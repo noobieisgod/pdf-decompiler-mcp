@@ -26,16 +26,16 @@ Independent full olmOCR-Bench retest of `ca47069` (`EXTRACTION_REVISION = 33`, p
 
 ### Reliability checkpoint
 
-- Worker timeout and memory violations now terminate the worker tree. Windows descendant integration is verified. Linux `prlimit --as` remains a per-process limit and aggregate working-set monitoring is sampled on all platforms. Check the compatibility matrix for Linux and macOS runtime verification.
+- Worker timeout and memory violations now terminate the worker tree. Windows, macOS and Ubuntu Node 22/24 passed the focused descendant tests at `9c21459`. Linux `prlimit --as` remains a per-process limit and aggregate working-set monitoring is sampled on all platforms. [Windows CI](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46418318391), [Compatibility](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46418318170)
 - Keep Linux Node 22's address-space limit unchanged unless diagnostics isolate the intermittent parser exit. Enable debug logging on the first Linux corpus run to capture the original failure.
 
 ### Priority D: Unbiased Comparative MCP Retrieval Evaluation
 
 - **Status:** **BM25 rev 4 shipped (`baa0301`) + four-arm head-to-head MCP & hybrid/semantic evaluation completed on `reused-19` and brand-new disjoint `unseen-25`.**
-- **Verified results ([docs/MCP-RETRIEVAL-EVALUATION.md](docs/MCP-RETRIEVAL-EVALUATION.md)):**
+- **Earlier exploratory results ([measurement audit](docs/MCP-RETRIEVAL-EVALUATION.md#audit-of-the-rev-35-comparison)):**
   - On `unseen-25` (25 unseen FinanceBench questions across 21 disjoint SEC filings / 14 unseen issuers, manifest SHA-256 `47697663a3b5f181d0bdf66b66ac9bc71a20f1cf2474e3144de61785d8233bde`, dual 2,000-token wire and raw-evidence budgets): `decompiler-bm25` beat `jztan/pdf-mcp==3.8.0` on page Recall@5 (`28.0%` vs `24.0%`), MRR@5 (`0.1647` vs `0.1613`), cold indexing (`2.96 s` vs `8.24 s` med; `78.0 s` vs `183.9 s` total), warm search (`41.2 ms` vs `1,123.6 ms` med), wire size (`5,294 B` vs `6,836 B`), and verified bounding-box citations (`120/120` valid, `107/120` PyMuPDF text-overlapping vs `0` for `jztan` and `pypdf-bm25`). Plain `pypdf-bm25` failed on AES-encrypted `ADOBE_2022_10K.pdf` (`1/25` error).
   - `decompiler-hybrid` (`src/search/semantic.mjs` + SHA-256-verified `all-MiniLM-L6-v2-ONNX` FP32 RRF) achieved the highest MRR@5 (`0.2000` wire / `0.2133` raw), R@3 (`28.0%` wire / `32.0%` raw), and supporting-evidence-in-snippet rate (`40.0%` raw, `28.0%` wire) on `unseen-25`, and doubled numeric exactness on `reused-19` (`7/18` vs `3/18`), while exposing two concrete bottlenecks: cold FP32 embedding time (`35.5–57.1 s` med, `1,575.7–1,681.4 MiB` peak RSS) and element-only wire-budget underutilization (`4.6–4.9 KB` used of `8 KB`).
-- **Remaining:** Add page-granularity hybrid RRF / tighter wire-budget utilization and evaluate faster semantic indexing (e.g., lazy BM25-candidate reranking or quantized local embeddings) on a fresh DEV split without tuning on `unseen-25`.
+- **Decision:** Keep pinned FP32 and 32-element batches. The page RRF and table row prototypes did not meet the evidence gate. Use fresh source hashes, real wire frames, and source operand checks for future reranking or snippet work. Treat cold latency as a separate gate.
 
 ### Full Official Benchmark Decision Gate
 

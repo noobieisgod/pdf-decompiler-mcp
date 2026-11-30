@@ -217,3 +217,39 @@ Metrics include page Recall@1/@3/@5 and MRR@5 (deduplicating ranked pages for el
 - **Hybrid/semantic RRF (`decompiler-hybrid`) delivered the highest ranking and evidence quality:** Across `unseen-25`, `decompiler-hybrid` led all four arms in MRR@5 under both budgets (`0.2000` wire / `0.2133` raw), R@3 (`28.0%` wire / `32.0%` raw), and supporting-evidence-in-snippet rate (`40.0%` raw, `28.0%` wire), and more than doubled numeric exactness on `reused-19` (`7/18 = 38.9%` vs `3/18` for all lexical arms).
 - **Concrete bottlenecks revealed by `decompiler-hybrid` (for future work, without tuning on `unseen-25`):** (1) FP32 CPU embedding across every element of a 100–260 page filing took `35.5–57.1 s` median cold time (`764.1 s` total on 21 filings) and `1,575.7–1,681.4 MiB` peak RSS; (2) restricting `strategy: 'hybrid'` to `granularity: 'element'` combined with the 65% `searchSelectionBudget` multiplier capped wire responses to ~2.5–2.7 elements (`medWire 4,577–4,867 B`, leaving `>3 KB` of the `8,000 B` wire budget unused), causing B1 wire recall to trail B2 raw recall (`7/25 -> 8/25` R@5, `7/25 -> 10/25` EvInSnip on `unseen-25`; `4/19 -> 6/19` R@5 on `reused-19`).
 - **Reliability vs. plain `pypdf-bm25`:** Both Decompiler arms and `jztan` succeeded with `0/44` errors across all 30 filings, whereas `pypdf-bm25` failed on `ADOBE_2022_10K.pdf` (standard empty-password AES PDF encryption without optional `cryptography`) and was slower end-to-end on cold extraction than `decompiler-bm25` (`98.3 s` vs `78.0 s` on `unseen-25`). Per the conditional fix rule, `src/search/bm25.mjs` and `src/search/semantic.mjs` were left unchanged.
+
+## Audit of the rev 35 comparison
+
+- The hybrid arm used an injected Python ONNX runtime with its own WordPiece implementation and a 256-token truncation rule. The artifacts establish that adapter's retrieval scores and timings. They cannot establish Transformers.js parity or production stdio performance. The stock optional semantic runtime failed to find model files at a `file:` URL. The filesystem-path correction was verified with all seven pinned files and actual stdio.
+- The earlier wire estimator serialized only `structuredContent` for Decompiler and rebuilt an inner result for jztan. It omitted MCP content blocks and JSON-RPC framing. The pypdf arm used a separate JSON adapter and reported worker-internal timing. Treat the speed ratios and equal-wire-budget claims above as exploratory. The prior semantic arm also needs a schema regression check for semantic-only hits, which returned an output-validation error over actual stdio before the fix.
+- `reused-19` mixes development questions and other questions on the same filings. The earlier `unseen-25` is issuer-disjoint from it, but its results are now known. A new validation draw must exclude both sets. The reported numeric diagnostic also strips accounting parentheses and percentage units and rounds some decimals. It measures coarse number overlap. The pypdf 6.10 baseline now opens the prior AES control with `cryptography` present.
+
+## Native FP32 stdio follow-up
+
+The DEV replay used six filings from `dev-9.json`, native Transformers.js 4.2.0, and the existing MiniLM FP32 weights. A single semantic hit per page was fused by RRF at `k=60` with the existing page BM25 rank, retaining the lexical excerpt when available. Before wire budgets, R@5 went from 2/6 to 3/6 and MRR@5 from 0.2222 to 0.2333. R@3 fell from 2/6 to 1/6. A second prototype replaced prose with a numeric table row only when it contained two of the six rarest query terms present in the index. It changed one snippet and did not improve the DEV numeric-overlap count. This row selector was dropped before validation.
+
+The frozen draw contained two FinanceBench filings from distinct previously unused issuers and four single-evidence MMLongBench-Doc rows stratified by source type. A byte-level audit found that the MMLongBench text case used the same Netflix filing as `unseen-25`. It was excluded before scoring. All arms were remeasured on the same five remaining PDFs, which have no SHA-256 overlap with the 30 previously used PDFs. The final manifest SHA-256 is `1505bec54e9206bb32bc0c267e2f5f8be4937829c24dba6953dcec39463e0bb9`. Two image-only label pages were confirmed visually and retained as misses in the native-text test. [FinanceBench revision](https://github.com/patronus-ai/financebench/tree/cc39aeb4afdf33909ee1412188bf89035950c2eb), [MMLongBench-Doc revision](https://huggingface.co/datasets/yubo2333/MMLongBench-Doc/tree/2ff6aa9237fc777b6627dc57a486e9225ac5fb86)
+
+The Decompiler and jztan arms exchanged actual stdio MCP frames. The independent `pypdf==6.10.0` BM25 baseline used its plain JSON-lines worker. Cold time includes opening and the first search that builds lazy indexes. Warm time measures the selected second search on the same open/indexed PDF. Decompiler arms ran with fresh isolated persistent caches and offline models. On the wire arm, the full received frame had to fit 8,000 UTF-8 bytes, including the JSON-RPC wrapper and content blocks for MCP. For the peer, lower actual `max_results` requests were tried if necessary. The independent raw arm took the first cited hit per page and the ranked prefix that fit 8,000 snippet bytes. These caps approximate 2,000 tokens at four bytes per token. They are byte thresholds rather than a model-specific tokenizer count.
+
+| Method | Wire R@1 / R@3 / R@5 | Wire MRR@5 | Raw R@1 / R@3 / R@5 | Raw MRR@5 | Valid wire boxes |
+| --- | --- | ---: | --- | ---: | ---: |
+| Decompiler page BM25 | 1/5 / 1/5 / 1/5 | 0.2000 | 1/5 / 1/5 / 1/5 | 0.2000 | 15/15 |
+| Decompiler element hybrid | 1/5 / 1/5 / 1/5 | 0.2000 | 1/5 / 1/5 / 1/5 | 0.2000 | 6/6 |
+| Experimental page hybrid | 1/5 / 1/5 / 1/5 | 0.2000 | 1/5 / 1/5 / 1/5 | 0.2000 | 15/15 |
+| jztan 3.8.0 keyword | 1/5 / 1/5 / 1/5 | 0.2000 | 1/5 / 1/5 / 2/5 | 0.2400 | n/a |
+| pypdf BM25 | 1/5 / 1/5 / 1/5 | 0.2000 | 1/5 / 1/5 / 1/5 | 0.2000 | n/a |
+
+| Method | Median cold | Median warm | Median wire bytes | Peak process-tree RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Decompiler page BM25 | 2,411.71 ms | 1.41 ms | 6,013 | 677.8 MiB |
+| Decompiler element hybrid | 8,473.75 ms | 10.60 ms | 4,439 | 2,599.0 MiB |
+| Experimental page hybrid | 8,658.04 ms | 5.91 ms | 6,024 | 2,567.0 MiB |
+| jztan 3.8.0 keyword | 2,124.79 ms | 26.56 ms | 7,600 | 542.2 MiB |
+| pypdf BM25 | 246.59 ms | 0.73 ms | 2,747 | 107.5 MiB |
+
+Each arm completed five cases with zero tool failures. These single-pass timings used Windows 11 build 26200, a Ryzen 5 7500F, Node 24.14.1, Python 3.12.7 and 50 ms `psutil` process-tree working-set samples. Peaks include the harness and can double-count shared pages. These values describe this five-file native-text sample.
+
+Literal snippet evidence was 0/5 and signed numeric answer presence was 0/3 under both budgets for every arm. Evidence means a five-token overlap with the quoted FinanceBench evidence, or a contiguous normalized answer phrase for MMLongBench. All five wire arms returned both exact table operands, `32.17%` and `12.79%`, for the table case. The labeled `44.96%` is their sum and does not appear verbatim. The literal score therefore misses valid supporting evidence on this question. The boxes were checked against independent displayed-page dimensions. These counts do not establish general retrieval or answer quality.
+
+Page fusion gave more distinct cited page hits within the same wire cap but did not recover additional evidence in the new sample. It was not promoted. The production fix is the existing `matchedTerms` array on semantic-only results, which repairs output validation without changing ranking or the tool schema. Raw predictions, the freeze and hash-audit scripts, the DEV replay, and the experimental patch remain in `artifacts/retrieval-validation/` and `artifacts/semantic-eval-v1/`.

@@ -1,10 +1,12 @@
 # Handoff
 
-**Last updated:** 2026-11-30 (OpenAI Codex / GPT-6, worker-tree and FP32 batching checkpoint)
+**Last updated:** 2026-11-30 (OpenAI Codex / GPT-6, reliability and stdio retrieval milestones)
 
 **Active branch:** `main`
 
-**Starting commit for this checkpoint:** `b74fe2a` (`EXTRACTION_REVISION = 35`)
+**Verified reliability commit:** `9c21459` (`EXTRACTION_REVISION = 35`). [Windows CI](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46418318391), [Compatibility](https://github.com/noobieisgod/pdf-decompiler-mcp/actions/runs/46418318170)
+
+**Semantic stdio fix:** `5f7cebb`. Final Windows gates reported 124 passed and 15 skipped in the default suite, 22 live Tesseract tests passed and six live RapidOCR tests passed.
 
 **Working tree notes:** Five `schemas/*.json` files (`pdf_close.output`, `pdf_get_pages.input`, `pdf_open.output`, `pdf_render_page.input`, `pdf_render_page.output`) have pre-existing CRLF/LF-only git status entries, plus untracked `test/fixtures/generated/desktop.ini`; left untouched.
 
@@ -45,12 +47,12 @@
 
 ## Precise Next Actions for Resuming Agent
 
-The bounded session's first milestone covers process-tree limits and FP32 batching. Windows descendant cleanup passed for timeout and aggregate-memory violations. Linux and macOS behavior requires the post-push compatibility matrix. Ubuntu Node 22 passed a rerun of `46413651794` on the original commit. The first failure's cause is unknown. The next milestone is the retrieval audit and DEV-only experiments before fresh stdio validation. See [development log](DEVELOPMENT-LOG.md).
+Windows, Ubuntu and macOS confirmed timeout and aggregate-memory descendant cleanup on Node 22 and 24. Ubuntu Node 22 also passed a rerun of `46413651794` on the original commit. The first failure's cause remains unknown. The second milestone fixed actual stdio output validation for semantic-only hits and rejected page RRF and numeric-row replacement after DEV and hash-disjoint validation. See [development log](DEVELOPMENT-LOG.md) and [retrieval results](docs/MCP-RETRIEVAL-EVALUATION.md#native-fp32-stdio-follow-up).
 
 1. **Full Official Benchmark Re-Runs (Unblocked — Part A Passed):**
    - Run full 1,403-page olmOCR-Bench and 1,651-page OmniDocBench v1.6 benchmarks on `EXTRACTION_REVISION = 35` comparing (a) default `ocrEngine: 'tesseract'` (original benchmark config) and (b) opt-in `ocrEngine: 'rapidocr'` (`ocrThreads: 2`).
-2. **Hybrid/Semantic Retrieval Efficiency & Page-Granularity RRF (Priority D Phase 3):**
-   - Enable page-granularity hybrid RRF (eliminating the `3 KB` unused wire budget on element-only hybrid responses) and evaluate lazy BM25-candidate reranking or quantized embeddings to bring cold 10-K semantic indexing from `35–57 s` down toward `<5 s`, validated on a DEV split without tuning on `unseen-25`.
+2. **Hybrid/Semantic Retrieval Efficiency (Priority D Phase 3):**
+   - Keep FP32 and 32-element batches. Use a fresh development sample to justify candidate reranking or source-aligned snippets before another unseen trial. Save native wire bytes and check computed answers against their source operands. The page RRF prototype increased the number of returned cited pages but did not improve held-out recall or snippet evidence.
 3. **Investigate `headers_footers` Regression (`42.2% -> 35.1%` on full olmOCR-Bench):**
    - Audit failed `headers_footers` checks from the full `ca47069` retest to see whether XY-Cut++ or single-page header/footer handling caused the `-7.1 pp` drop, and test a principled fix on DEV before verifying on blind held-out.
 4. **Borderless (`wireless_line`) Scanned Tables & Historical Scans (`old_scans`):**
@@ -65,3 +67,4 @@ The bounded session's first milestone covers process-tree limits and FP32 batchi
 - `artifacts/table-scan-eval/`: `dev-tables-15.json`, blind `heldout-tables-15.json`, `neg-prose-10.json`, `eval_dev_tables.mjs`, `eval_heldout_prod.mjs`, `score_tables.py`.
 - `artifacts/semantic-eval-v1/`: SHA-256-verified `all-MiniLM-L6-v2-ONNX` (`model/`), `fetch_minilm.py`, `minilm_embedder.py`.
 - `artifacts/financebench/`: `dev-9.json`, `blind-heldout-10.json`, `unseen-25.json` (`SHA-256 47697663...`), `unseen-25-audit.json`, `pdfs/` (9 filings), `pdfs-unseen/` (21 disjoint filings), `h2h-v2/` (`run_arm.mjs`, `run_with_rss.py`, `score_h2h.py`, `h2h-summary.json`).
+- `artifacts/retrieval-validation/`: `disjoint.json`, `audit-disjoint.py`, `run-stdio.mjs`, `profile-stdio.py`, `score.py`, `summary.json`, matched predictions, and the archived experimental page fusion patch. Keep raw benchmark documents and labels local.
