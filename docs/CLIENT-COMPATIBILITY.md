@@ -22,10 +22,10 @@ Inspector 1.0.0 was also attempted on 2026-08-01. Its package emitted an officia
 
 ## Manual Windows checks for the 3.3.0 candidate
 
-Run from the checkout that built the candidate. Compare the artifact hashes with `artifacts/package-verification-3.3.0/checksums.sha256`. Use the synthetic `text.pdf` fixture so only test content reaches the desktop client.
+From the v3.3.0 source checkout, run `npm ci`. Download the tarball, Windows x64 MCPB preview, and `checksums.sha256` into one directory. Compare the hashes before installing. Use the synthetic `text.pdf` fixture so only test content reaches the desktop client. [v3.3.0 downloads](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.0)
 
 ```powershell
-$artifacts = (Resolve-Path artifacts/package-verification-3.3.0).Path
+$artifacts = (Resolve-Path (Read-Host 'Directory containing the v3.3.0 downloads')).Path
 $testRoot = Join-Path $env:TEMP ('pdf-decompiler-rc-' + [guid]::NewGuid().ToString('N'))
 $pdfs = (New-Item -ItemType Directory -Path (Join-Path $testRoot pdfs) -Force).FullName
 Copy-Item test/fixtures/generated/text.pdf $pdfs
@@ -73,5 +73,5 @@ Record the client version, date, package checksum, OS/architecture, and each out
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Isolated Windows npm tarball + stdio (maintainer check) | Node 24.14.1 / 2026-12-01 (Windows x64) | `146bf59bf3679d0296dcadb68349684109b36020a0d0f8e48aa170d9be48d757` (`.tgz`) | Pass (`npm install` 2.21 s, `doctor` 0.29 s, 8 tools discovered) | Pass (`text.pdf`, `sample-annual-report.pdf` p.14 in 0.92 s, Amazon FY2019 p.38 28×8 aligned, NACA CR-only xref 708 pp) | Pass (`png` inline + `resource` URI read) | Pass (`page_unavailable` + `pdf_close` + clean exit) | Partial automated; maintainer environment, not a clean machine |
 | Codex CLI (isolated tarball, illustrative workflow) | `codex-cli 0.144.4` / 2026-12-01 (Windows x64, Node 24.14.1) | `146bf59bf3679d0296dcadb68349684109b36020a0d0f8e48aa170d9be48d757` (`.tgz`) | Pass (registered isolated tarball entry point) | Pass (`sample-annual-report.pdf` FY2024 Net income `$128.4 million`, p.14, 4 MCP calls in 30.43 s) | Exercised via stdio check above | Pass (`rc=0`, clean exit) | Partial automated; illustrative maintainer CLI run; desktop GUI remains pending |
-| Codex desktop | Pending | Pending (`pdf-decompiler-mcp-3.3.0.tgz`: `146bf59b...`) | Pending | Pending | Pending | Pending | Pending (manual GUI verification required) |
-| Claude Desktop | Pending | Pending (`pdf-decompiler-mcp-3.3.0.mcpb`: `7edadc9ade8a553fd0cc0fdbe33d7ac2a647d5853c839bcc3660cfb6bf861c70`) | Pending | Pending | Pending | Pending | Untested / preview bundle; manual GUI and clean-machine Windows MCPB checks remain pending |
+| Codex desktop | Pending | Released tarball `878e0f89...` | Pending | Pending | Pending | Pending | Manual GUI verification pending |
+| Claude Desktop | Pending | Released MCPB `74555d72...` | Pending | Pending | Pending | Pending | Preview. Manual GUI and clean-machine Windows MCPB checks pending |

@@ -33,4 +33,4 @@ The [v3.1.0 release](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/
 
 Each later distribution that bundles MuPDF must keep the corresponding source accessible. Review native canvas notices on each target platform, PDF.js and Tesseract notices, model and tokenizer licensing at the pinned revision, and the npm and MCPB contents against the SBOM.
 
-The 3.3.0 candidate still pins MuPDF 1.27.0. Its staged Corresponding Source is byte-identical to the v3.2.0 asset with SHA-256 `5d9db0febb5c33da2a12c964ec1f90182343b59eea6a8ced9272d7cdacc61ce2`. Ship this archive alongside the final binaries and include its checksum. [Published source archive](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.2.0/mupdf-1.27.0-corresponding-source.tar.gz)
+The v3.3.0 release pins MuPDF 1.27.0 and publishes its Corresponding Source alongside the binaries. The archive is byte-identical to the v3.2.0 asset, with SHA-256 `5d9db0febb5c33da2a12c964ec1f90182343b59eea6a8ced9272d7cdacc61ce2`. [Published source archive](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/mupdf-1.27.0-corresponding-source.tar.gz)

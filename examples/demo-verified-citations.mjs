@@ -8,7 +8,7 @@
  * Demonstrates:
  *  1. pdf_open (immutable documentId + extractionFingerprint) & warm cache reuse
  *  2. pdf_search with citationDetail: "compact" — showing BOTH the consolidated hit (p.14,
- *     USD millions) AND the second-best misleading segment hit (p.6, USD thousands)
+ *     USD millions) and the segment hit (p.6, USD thousands)
  *  3. pdf_get_element on the aligned multi-year table (p.14) returning exact FY2022–FY2024 rows
  *  4. pdf_render_page with a crop broad enough to show the table title, "(in USD millions)"
  *     units, "2022 | 2023 | 2024" column headers, and "Net income" row for fast human check
@@ -126,7 +126,7 @@ async function main() {
             const b = hit.citation?.bbox;
             const bboxStr = b ? `[${b.x.toFixed(1)}, ${b.y.toFixed(1)}, ${b.width.toFixed(1)}x${b.height.toFixed(1)}]` : 'null';
             const note = isDefaultSample && hit.page === 6
-                ? '  <-- SECOND-BEST TRAP: Segment table in USD thousands (pre-allocation), NOT consolidated!'
+                ? '  <-- SEGMENT TABLE: Industrial Sensors net income in USD thousands before corporate expenses'
                 : isDefaultSample && hit.page === 14
                     ? '  <-- AUDITED CONSOLIDATED STATEMENT (in USD millions)'
                     : '';

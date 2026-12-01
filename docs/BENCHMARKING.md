@@ -12,6 +12,8 @@ Any published result must additionally record hardware, operating system build, 
 
 Comparisons must measure at least tool-result bytes, estimated and provider-reported tokens when available, cold and warm latency, extraction reliability, retrieval precision and recall, table and visual quality, citation correctness, peak memory, and cache use. Do not publish universal cost, quality, or speed claims from one document, one client, or advisory token estimates.
 
+See the [retrieval evaluation](MCP-RETRIEVAL-EVALUATION.md), [exploratory agent workflow evaluation](AGENT-WORKFLOW-EVALUATION.md), and [competitive landscape](COMPETITIVE-LANDSCAPE.md) for the recorded comparisons and their limits.
+
 ## Real-world corpus
 
 The checked-in [`evaluation`](../evaluation/) corpus supplements synthetic fixtures with two licensed user documents. A third sample, TSMC's 2024 Annual Report, is downloaded from TSMC and checksum verified locally because redistribution is not permitted by the site's terms. The manifest records exact hashes, sizes, page counts, licenses, provenance, and intended feature coverage.
