@@ -113,8 +113,15 @@ function publicAsset(asset) {
     return metadata;
 }
 
-function stabilizeResult(result) {
-    const usage = result.structuredContent.budget?.usage;
+function stabilizeResult(result, { inlineImageTokens = null } = {}) {
+    const budget = result.structuredContent.budget;
+    const usage = budget?.usage;
+    const imageBlock = Array.isArray(result.content) ? result.content.find(item => item.type === 'image' && typeof item.data === 'string') : null;
+    const useInlineImageTokens = Boolean(imageBlock) && Number.isFinite(inlineImageTokens);
+    const imageDataBytes = useInlineImageTokens ? Buffer.byteLength(imageBlock.data, 'utf8') : 0;
+    if (useInlineImageTokens && budget) {
+        budget.estimators = { ...(budget.estimators || {}), text: 'utf8_bytes_divided_by_4', image: 'generic_pixels_divided_by_750_advisory' };
+    }
     if (usage) {
         usage.responseBytes = 0;
         usage.estimatedTokens = 0;
@@ -123,9 +130,10 @@ function stabilizeResult(result) {
     for (let attempt = 0; attempt < 5; attempt += 1) {
         // Only these two decimal fields can change after the response is built.
         const bytes = usage ? baseBytes + String(usage.responseBytes).length + String(usage.estimatedTokens).length - 2 : baseBytes;
+        const textBytes = useInlineImageTokens ? Math.max(0, bytes - imageDataBytes) : bytes;
         const measurement = {
             responseBytes: bytes + PROTOCOL_WRAPPER_RESERVE_BYTES,
-            estimatedTokens: estimatedTokensForBytes(bytes) + PROTOCOL_WRAPPER_RESERVE_TOKENS,
+            estimatedTokens: estimatedTokensForBytes(textBytes) + PROTOCOL_WRAPPER_RESERVE_TOKENS + (useInlineImageTokens ? inlineImageTokens : 0),
         };
         if (!usage || (usage.responseBytes === measurement.responseBytes && usage.estimatedTokens === measurement.estimatedTokens)) return { result, measurement };
         usage.responseBytes = measurement.responseBytes;
@@ -141,30 +149,45 @@ function toolHandler(operation, managerCall, { assetResult = false } = {}) {
             const requestedBudget = BUDGETED_OPERATIONS.has(operation) ? resolveBudget(args.budget) : null;
             const requestedBytes = requestedBudget?.responseBytes ?? 1_000_000;
             const requestedTokens = requestedBudget?.estimatedTokens ?? Infinity;
+            const allowAutoFormatFallback = !args.format || args.format === 'auto';
             let wireResponseBytes = requestedBytes;
             let wireEstimatedTokens = requestedTokens;
             let delivery = args.imageDelivery;
+            let formatOverride = null;
             for (let attempt = 0; attempt < 8; attempt += 1) {
-                const callArgs = REDUCIBLE_OPERATIONS.has(operation) ? { ...args, _wireResponseBytes: wireResponseBytes, _wireEstimatedTokens: wireEstimatedTokens } : args;
+                const callArgs = REDUCIBLE_OPERATIONS.has(operation)
+                    ? { ...args, _wireResponseBytes: wireResponseBytes, _wireEstimatedTokens: wireEstimatedTokens }
+                    : formatOverride ? { ...args, format: formatOverride } : args;
                 const raw = await managerCall(callArgs);
                 timingMark('manager_operation');
                 const data = assetResult ? publicAsset(raw) : raw;
                 const value = envelope(operation, args, data);
                 if (timingSnapshot()) value.diagnostics = { ...(value.diagnostics || {}), ...timingSnapshot() };
-                if (assetResult && delivery === 'inline' && Buffer.byteLength(raw.data || '', 'base64') > requestedBytes) delivery = 'resource';
+                if (assetResult && delivery === 'inline' && Buffer.byteLength(raw.data || '', 'base64') > requestedBytes) {
+                    if (allowAutoFormatFallback && raw.mimeType !== 'image/jpeg' && formatOverride !== 'jpeg') {
+                        formatOverride = 'jpeg';
+                        continue;
+                    }
+                    delivery = 'resource';
+                }
                 if (assetResult && args.imageDelivery === 'inline' && delivery !== 'inline') {
                     value.warnings.push({ code: 'inline_image_omitted', message: 'The image exceeded the response budget and was returned as a resource link.' });
                 }
-                const { result, measurement } = stabilizeResult({
-                    content: resultContent(value, assetResult ? raw : null, delivery, requestedBytes),
-                    structuredContent: value,
-                });
+                const content = resultContent(value, assetResult ? raw : null, delivery, requestedBytes);
+                const { result, measurement } = stabilizeResult(
+                    { content, structuredContent: value },
+                    { inlineImageTokens: assetResult && delivery === 'inline' ? (raw.budget?.usage?.estimatedImageTokens ?? 0) : null },
+                );
                 if (measurement.responseBytes <= requestedBytes && measurement.estimatedTokens <= requestedTokens) {
                     timingMark('response_serialization');
                     timingComplete();
                     return result;
                 }
                 if (assetResult && delivery === 'inline') {
+                    if (allowAutoFormatFallback && measurement.responseBytes > requestedBytes && raw.mimeType !== 'image/jpeg' && formatOverride !== 'jpeg') {
+                        formatOverride = 'jpeg';
+                        continue;
+                    }
                     delivery = 'resource';
                     continue;
                 }
@@ -193,7 +216,7 @@ export function createServer(manager) {
         title: 'PDF Decompiler MCP',
         version: pkg.version,
     }, {
-        instructions: 'Open the PDF, then start textual work with pdf_search or pdf_get_pages using mode text. Text mode excludes figures and minimizes context use. Escalate only relevant pages to balanced, fidelity, or pdf_render_page when text, omissions, or document information indicates that visual evidence is needed. Close every sourceId when finished.',
+        instructions: 'Open the PDF, then use low-context retrieval first: pdf_search with citationDetail "compact" (and granularity "page" for broad navigation), or pdf_search_documents across 2–8 open PDFs. Read target pages with pdf_get_pages using mode "text", outputFormat "markdown", and citationDetail "compact". Read full tables with pdf_get_element (pass tableDetail "compact" when per-cell bounding boxes are not needed). When pdf_open or page signals show scanned/OCR pages or complex visual tables, call pdf_render_page with imageDelivery "inline" to inspect the page directly. Close every sourceId when finished.',
     });
 
     server.registerTool('pdf_open', {
@@ -214,7 +237,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_search', {
         title: 'Search decomposed PDF',
-        description: 'Search extracted elements with offline BM25, exact phrases, optional semantic search, or hybrid search. For keyword search, use short phrases likely to appear in the PDF. With full_text or phrase, use granularity page for one cited result per page.',
+        description: 'Search extracted elements with offline BM25, exact phrases, optional semantic search, or hybrid search. Prefer citationDetail "compact" to halve response tokens while keeping exact pageId, elementId, and bbox. With full_text or phrase, use granularity "page" for one cited match per page.',
         inputSchema: SearchSchema,
         outputSchema: OutputSchemas.pdf_search,
         annotations: READ_ONLY,
@@ -222,7 +245,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_search_documents', {
         title: 'Search across open PDFs',
-        description: 'Rank cited keyword or phrase matches across two to eight open PDF generations. Supply each exact document reference from pdf_open. Results identify the PDF, page, and matching elements and report text coverage for each document.',
+        description: 'Rank cited keyword or phrase matches across two to eight open PDF generations in a single call. Supply each exact document reference from pdf_open. Results identify the PDF, page, and matching elements and report text coverage for each document.',
         inputSchema: SearchDocumentsSchema,
         outputSchema: OutputSchemas.pdf_search_documents,
         annotations: READ_ONLY,
@@ -230,7 +253,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_get_pages', {
         title: 'Get PDF page elements',
-        description: 'Return deterministic cited elements for selected pages under explicit response budgets and signed cursors. Start textual questions with mode text, which excludes figures. Use outputFormat markdown and citationDetail compact for low-context cited reading. The default balanced mode adds captioned figure references without inline image bytes. Escalate only relevant pages to fidelity or pdf_render_page when visual evidence is needed.',
+        description: 'Return deterministic cited elements for selected pages under explicit response budgets and signed cursors. Start textual questions with mode text, outputFormat "markdown", and citationDetail "compact" for low-context cited reading (~10x smaller than structured JSON). Escalate only relevant pages to balanced, fidelity, or pdf_render_page with imageDelivery "inline" when visual evidence is needed.',
         inputSchema: GetPagesSchema,
         outputSchema: OutputSchemas.pdf_get_pages,
         annotations: READ_ONLY,
@@ -238,7 +261,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_get_element', {
         title: 'Get PDF element',
-        description: 'Resolve one element within the supplied extraction generation. For tables, use tableSelection to request only needed rows and columns, using one-based inclusive ranges. Header context is included by default. Stale references are rejected.',
+        description: 'Resolve one element within the supplied extraction generation. For tables, defaults to tableDetail "full" (per-cell geometry and spans); pass tableDetail "compact" to return full rows, text, and table bbox without per-cell arrays. Use tableSelection with one-based inclusive ranges within canonical table bounds. Stale references are rejected.',
         inputSchema: GetElementSchema,
         outputSchema: OutputSchemas.pdf_get_element,
         annotations: READ_ONLY,
@@ -246,7 +269,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_render_page', {
         title: 'Render PDF page',
-        description: 'Render a bounded page or crop only when text retrieval identifies a need for visual evidence. Auto uses a resource because MCP does not negotiate a generic inline-image capability. Inline data is returned only when explicitly requested.',
+        description: 'Render a bounded page or crop only when text retrieval identifies a need for visual evidence (such as scanned pages, low-confidence OCR, or complex visual tables). Pass imageDelivery "inline" to receive an inline image block directly (auto uses a resource link).',
         inputSchema: RenderPageSchema,
         outputSchema: OutputSchemas.pdf_render_page,
         annotations: READ_ONLY,

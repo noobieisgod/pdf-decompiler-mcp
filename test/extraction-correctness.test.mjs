@@ -638,3 +638,91 @@ test('vector table bounds fail soft on dense vectors and oversized expanded grid
         assert.ok(tableText.includes(item.str) || nonTableText.includes(item.str), `Dropped span: ${item.str}`);
     }
 });
+
+test('segmented zebra-shaded multi-year financial tables stay unified with detached headers while side-by-side tables stay separate', () => {
+    const viewport = { width: 612, height: 792 };
+    const span = (str, x, yTop, w = 36, h = 8) => ({ str, x, yTop, w, h, bbox: { x, y: yTop, width: w, height: h }, vertical: false });
+
+    // 1. Multi-year financial table: 4 per-column filled rects per zebra row with 10pt spacer gaps + detached year/super headers
+    const zebraVectors = [];
+    for (let r = 0; r < 6; r += 1) {
+        const y0 = 132 + r * 28;
+        const y1 = y0 + 14;
+        zebraVectors.push(
+            [18, y0, 368, y1, false, true],
+            [368, y0, 434, y1, false, true],
+            [444, y0, 508, y1, false, true],
+            [518, y0, 588, y1, false, true],
+        );
+    }
+    const zebraItems = [
+        span('Year Ended December 31,', 440, 106, 90),
+        span('2017', 400, 120, 20), span('2018', 474, 120, 20), span('2019', 548, 120, 20),
+    ];
+    const labels = ['Net product sales', 'Net service sales', 'Total net sales', 'Cost of sales', 'Operating income', 'Net income',
+        'Basic EPS', 'Diluted EPS', 'Cash provided', 'Free cash flow', 'Total assets', 'Total equity'];
+    for (let r = 0; r < labels.length; r += 1) {
+        const y = 134 + r * 14;
+        zebraItems.push(
+            span(labels[r], 20, y, 90),
+            span(`${1000 + r * 100}`, 402, y, 28),
+            span(`${2000 + r * 100}`, 476, y, 28),
+            span(`${3000 + r * 100}`, 550, y, 28),
+        );
+    }
+    const zebraRes = extractVectorTables(zebraVectors, zebraItems, viewport);
+    assert.equal(zebraRes.tables.length, 1, 'zebra-shaded multi-year table must not split across 10pt spacer gaps');
+    const [finTable] = zebraRes.tables;
+    assert.ok(finTable.bbox.x <= 20 && finTable.bbox.x + finTable.bbox.width >= 580);
+    const finText = finTable.rows.map(r => r.join(' | ')).join('\n');
+    assert.match(finText, /2017.*2018.*2019/);
+    const netRow = finTable.rows.find(r => r.join(' ').includes('Net income'));
+    assert.ok(netRow, 'Net income row must be present');
+    assert.ok(netRow.join(' ').includes('1500') && netRow.join(' ').includes('2500') && netRow.join(' ').includes('3500'));
+
+    // 2. Adjacent labeled tables must stay independent as the gutter narrows.
+    const dualVectors = [
+        [30, 100, 280, 100.5, true, false], [30, 120, 280, 120.5, true, false], [30, 180, 280, 180.5, true, false],
+        [304, 100, 560, 100.5, true, false], [304, 120, 560, 120.5, true, false], [304, 180, 560, 180.5, true, false],
+    ];
+    const dualItems = [
+        span('Left Item', 36, 106, 50), span('Left Val', 210, 106, 40),
+        span('Right Item', 310, 106, 55), span('Right Val', 490, 106, 45),
+        span('Alpha unit', 36, 128, 50), span('10.5', 215, 128, 25),
+        span('Gamma unit', 310, 128, 55), span('88.2', 495, 128, 25),
+        span('Beta unit', 36, 148, 50), span('20.5', 215, 148, 25),
+        span('Delta unit', 310, 148, 55), span('99.4', 495, 148, 25),
+        span('Total left', 36, 166, 50), span('31.0', 215, 166, 25),
+        span('Total right', 310, 166, 55), span('187.6', 495, 166, 30),
+    ];
+    const assertSeparateTables = ({ vectors, items, page, leftEnd, rightStart }) => {
+        const tables = extractVectorTables(vectors, items, page).tables.sort((a, b) => a.bbox.x - b.bbox.x);
+        assert.deepEqual(tables.map(table => table.rows), [
+            [['Left Item', 'Left Val'], ['Alpha unit', '10.5'], ['Beta unit', '20.5'], ['Total left', '31.0']],
+            [['Right Item', 'Right Val'], ['Gamma unit', '88.2'], ['Delta unit', '99.4'], ['Total right', '187.6']],
+        ], `${page.width}pt page, ${rightStart - leftEnd}pt gutter`);
+        for (const [side, table] of tables.entries()) {
+            for (const cell of table.cells.flat()) {
+                assert.ok(cell.bbox.width > 0 && cell.bbox.height > 0);
+                assert.ok(side === 0 ? cell.bbox.x + cell.bbox.width <= leftEnd : cell.bbox.x >= rightStart);
+            }
+        }
+    };
+    for (const gutter of [24, 12, 10, 8]) {
+        const shift = 24 - gutter;
+        const vectors = dualVectors.map(([left, top, right, bottom, ...flags]) =>
+            left < 304 ? [left, top, right, bottom, ...flags] : [left - shift, top, right - shift, bottom, ...flags]);
+        const items = dualItems.map(item => item.x < 304 ? item : span(item.str, item.x - shift, item.yTop, item.w, item.h));
+        assertSeparateTables({ vectors, items, page: viewport, leftEnd: 280, rightStart: 280 + gutter });
+    }
+
+    const a5 = { width: 420, height: 595 };
+    const a5Items = dualItems.map((item, index) =>
+        span(item.str, [36, 133, 198, 262][index % 4], item.yTop, Math.min(item.w, 36), item.h));
+    for (const rightEnd of [300, 308]) {
+        const a5Vectors = [100, 120, 180].flatMap(y => [
+            [30, y, 180, y + 0.5, true, false], [192, y, rightEnd, y + 0.5, true, false],
+        ]);
+        assertSeparateTables({ vectors: a5Vectors, items: a5Items, page: a5, leftEnd: 180, rightStart: 192 });
+    }
+});

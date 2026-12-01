@@ -710,12 +710,109 @@ function bandLooksLikeCaptionOrProseSeparator(bandItems, medH) {
     return false;
 }
 
+function bridgeBooktabsSegmentedRules(hLines, minStandaloneWidth) {
+    if (hLines.length < 2) return hLines;
+    const sorted = [...hLines].sort((a, b) => a.coord - b.coord || a.start - b.start);
+    const groups = [];
+    for (const seg of sorted) {
+        let group = null;
+        for (let i = groups.length - 1; i >= 0; i -= 1) {
+            if (Math.abs(groups[i].coord - seg.coord) <= SNAP_TOL) {
+                group = groups[i];
+                break;
+            }
+            if (seg.coord - groups[i].coord > SNAP_TOL) break;
+        }
+        if (group) {
+            group.items.push(seg);
+            group.coord = group.items.reduce((s, x) => s + x.coord, 0) / group.items.length;
+        } else {
+            groups.push({ coord: seg.coord, items: [seg] });
+        }
+    }
+    const bridged = [];
+    for (const g of groups) {
+        const byStart = g.items.sort((a, b) => a.start - b.start || a.end - b.end);
+        let cur = {
+            coord: g.coord,
+            start: byStart[0].start,
+            end: byStart[0].end,
+            breaks: [...(byStart[0].breaks || [])],
+        };
+        for (let i = 1; i < byStart.length; i += 1) {
+            const s = byStart[i];
+            const gap = s.start - cur.end;
+            const rightW = s.end - s.start;
+            // A nearby full-width rule can belong to its own table.
+            const canBridge = gap <= 0 || (gap <= 15.0 && rightW < minStandaloneWidth);
+            if (canBridge) {
+                if (gap > 0.3) cur.breaks.push((cur.end + s.start) / 2);
+                if (s.breaks?.length) cur.breaks.push(...s.breaks);
+                cur.end = Math.max(cur.end, s.end);
+            } else {
+                bridged.push(cur);
+                cur = { coord: g.coord, start: s.start, end: s.end, breaks: [...(s.breaks || [])] };
+            }
+        }
+        bridged.push(cur);
+    }
+    return bridged;
+}
+
+function bandLooksLikeNumericData(bandItems, colForX, medH) {
+    const vRows = groupVisualRows(bandItems, medH);
+    if (!vRows.length) return false;
+    const firstRow = vRows[0];
+    const numCols = new Set();
+    for (const ch of buildTextChunks(firstRow, medH, 0.72)) {
+        const t = formatCellText(ch.items, medH);
+        if (t && isNumericCell(t)) numCols.add(colForX((ch.x + ch.right) / 2));
+    }
+    return numCols.size >= 2;
+}
+
+function collectDetachedHeaderRows(items, alreadyConsumed, left, right, tableTop, colStops, medH) {
+    const lookback = Math.min(48, Math.max(24, medH * 5.5));
+    const candidates = items.filter(it => {
+        if (!it.str?.trim() || alreadyConsumed.has(it)) return false;
+        const cx = it.x + (it.w || it.bbox?.width || 0) / 2;
+        const cy = it.yTop + (it.h || it.bbox?.height || medH) / 2;
+        return cx >= left - 4 && cx <= right + 4 && cy < tableTop - 1 && cy >= tableTop - lookback;
+    });
+    if (!candidates.length) return [];
+    const vRows = groupVisualRows(candidates, medH);
+    const maxStepGap = Math.max(16, medH * 2.2);
+    const accepted = [];
+    let anchorY = tableTop;
+    const dataColStart = colStops.length >= 3 ? colStops[1] : left + (right - left) * 0.3;
+
+    for (let i = vRows.length - 1; i >= 0 && accepted.length < 3; i -= 1) {
+        const vr = vRows[i];
+        const rowBottom = Math.max(...vr.map(it => it.yTop + (it.h || it.bbox?.height || medH)));
+        const rowTop = Math.min(...vr.map(it => it.yTop));
+        if (anchorY - rowBottom > maxStepGap) break;
+        const rowText = formatCellText(vr, medH);
+        if (!rowText || rowText.length > 80) break;
+        if (/^(?:Table|Tab\.?|Figure|Fig\.?|Note|CONSOLIDATED|CONDENSED|UNAUDITED|\(in\s+(?:millions|thousands|billions))/i.test(rowText)) break;
+        const chunks = buildTextChunks(vr, medH, 0.72);
+        const isMultiColHeaders = chunks.length >= 2 && chunks.every(ch => formatCellText(ch.items, medH).length <= 32);
+        const isSuperHeader = chunks.length === 1 && rowText.length <= 48 && chunks[0].x >= dataColStart - 16
+            && !/^[A-Z0-9\s.,-]{14,}$/.test(rowText);
+        if (!isMultiColHeaders && !isSuperHeader) break;
+        accepted.unshift({ isHeader: true, items: vr, detectColSpan: isSuperHeader || chunks.length < colStops.length - 1, rowTop });
+        anchorY = rowTop;
+    }
+    return accepted;
+}
+
 function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, remainingTableBudget) {
     if (remainingTableBudget <= 0 || hLines.length > VECTOR_TABLE_LIMITS.maxMergedLinesPerAxis) return [];
     const pageW = viewport?.width || 600;
     const pageH = viewport?.height || 800;
-    const wideRules = hLines
-        .filter(h => (h.end - h.start) >= Math.max(80, pageW * 0.22) && (h.end - h.start) <= VECTOR_TABLE_LIMITS.maxTableSpan)
+    const minStandaloneWidth = Math.max(80, pageW * 0.22);
+    const bridgedH = bridgeBooktabsSegmentedRules(hLines, minStandaloneWidth);
+    const wideRules = bridgedH
+        .filter(h => (h.end - h.start) >= minStandaloneWidth && (h.end - h.start) <= VECTOR_TABLE_LIMITS.maxTableSpan)
         .sort((a, b) => a.coord - b.coord);
     if (wideRules.length < 2) return [];
 
@@ -808,7 +905,7 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, r
         }
         if (!bands.length) continue;
 
-        const tableTop = bands[0].top;
+        let tableTop = bands[0].top;
         const tableBottom = bands.at(-1).bottom;
 
         const bodyBands = bands.length >= 2 ? bands.slice(1) : bands;
@@ -878,9 +975,19 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, r
         const logicalRows = [];
         let headerRowCount = 0;
         let exceededRows = false;
+        const detachedHeaders = bandLooksLikeNumericData(bands[0].items, colForX, medH)
+            ? collectDetachedHeaderRows(items, alreadyConsumed, left, right, tableTop, colStops, medH)
+            : [];
+        if (detachedHeaders.length) {
+            for (const dh of detachedHeaders) {
+                logicalRows.push({ isHeader: true, items: dh.items, detectColSpan: dh.detectColSpan });
+            }
+            headerRowCount = detachedHeaders.length;
+            tableTop = Math.min(tableTop, detachedHeaders[0].rowTop);
+        }
         for (let bi = 0; bi < bands.length; bi += 1) {
             const band = bands[bi];
-            const isHeader = bands.length >= 2 && bi === 0;
+            const isHeader = detachedHeaders.length === 0 && bands.length >= 2 && bi === 0;
             const vRows = groupVisualRows(band.items, medH);
 
             if (isHeader) {
@@ -1018,6 +1125,71 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, r
     return tables;
 }
 
+function hasUnconsumedAdjacentNumericColumns(table, allItems, consumed, medH) {
+    if (!table?.bbox || !table.rows?.length || table.rows.length < 4) return false;
+    const tLeft = table.bbox.x;
+    const tRight = table.bbox.x + table.bbox.width;
+    const tTop = table.bbox.y;
+    const tBottom = table.bbox.y + table.bbox.height;
+    const adjacent = allItems.filter(it => {
+        if (!it.str?.trim() || consumed.has(it) || table.consumed?.has(it)) return false;
+        const cy = it.yTop + (it.h || it.bbox?.height || medH) / 2;
+        if (cy < tTop - 2 || cy > tBottom + 2) return false;
+        const rightGap = it.x - tRight;
+        const leftGap = tLeft - (it.x + (it.w || it.bbox?.width || 0));
+        return (rightGap >= -2 && rightGap <= 60) || (leftGap >= -2 && leftGap <= 60);
+    });
+    if (adjacent.length < 4) return false;
+    const adjRows = groupVisualRows(adjacent, medH);
+    if (adjRows.length < Math.max(4, Math.floor(table.rows.length * 0.4))) return false;
+    let numericOnlyRows = 0;
+    for (const vr of adjRows) {
+        const chunks = buildTextChunks(vr, medH, 0.72);
+        const texts = chunks.map(ch => formatCellText(ch.items, medH)).filter(Boolean);
+        if (!texts.length) continue;
+        const hasProseLabel = texts.some(t => !isNumericCell(t) && t !== '$' && t !== '—' && t !== '-' && /[A-Za-z]{4,}/.test(t) && t.split(/\s+/).length >= 2);
+        const hasNumber = texts.some(t => isNumericCell(t));
+        if (hasNumber && !hasProseLabel) numericOnlyRows += 1;
+    }
+    return numericOnlyRows >= Math.max(4, Math.floor(adjRows.length * 0.6));
+}
+
+function isSplitNumericLatticeShard(candidate, allLattice, allItems, medH) {
+    if (!candidate?.bbox || !candidate.rows?.length || candidate.rows.length < 4) return false;
+    // Check if another lattice table sits immediately adjacent (<= 15pt gap) with overlapping Y
+    // and at least one of them is a numeric-only shard without a multi-word text label column.
+    const isNumericOnlyTable = tbl => {
+        let numRows = 0;
+        let labelRows = 0;
+        for (const r of tbl.rows) {
+            const nonEmpty = r.filter(Boolean);
+            if (!nonEmpty.length) continue;
+            if (nonEmpty.some(c => isNumericCell(c))) numRows += 1;
+            if (nonEmpty.some(c => !isNumericCell(c) && c !== '$' && c !== '—' && c !== '-' && /[A-Za-z]{4,}/.test(c) && c.split(/\s+/).length >= 2)) labelRows += 1;
+        }
+        return numRows >= 4 && labelRows <= Math.max(1, Math.floor(tbl.rows.length * 0.15));
+    };
+    const cLeft = candidate.bbox.x;
+    const cRight = candidate.bbox.x + candidate.bbox.width;
+    const cTop = candidate.bbox.y;
+    const cBot = candidate.bbox.y + candidate.bbox.height;
+    for (const other of allLattice) {
+        if (other === candidate || !other?.bbox) continue;
+        const oLeft = other.bbox.x;
+        const oRight = other.bbox.x + other.bbox.width;
+        const oTop = other.bbox.y;
+        const oBot = other.bbox.y + other.bbox.height;
+        const yOv = Math.min(cBot, oBot) - Math.max(cTop, oTop);
+        const minH = Math.min(cBot - cTop, oBot - oTop);
+        if (minH <= 0 || yOv / minH < 0.5) continue;
+        const xGap = Math.max(oLeft - cRight, cLeft - oRight);
+        if (xGap >= -2 && xGap <= 15 && (isNumericOnlyTable(candidate) || isNumericOnlyTable(other))) {
+            return true;
+        }
+    }
+    return hasUnconsumedAdjacentNumericColumns(candidate, allItems, new Set(), medH);
+}
+
 export function extractVectorTables(vectors, items, viewport, readWords = null) {
     if (!vectors?.length || !items?.length) return { tables: [], nonTableItems: items || [] };
     if (vectors.length > VECTOR_TABLE_LIMITS.maxInputVectors) {
@@ -1030,7 +1202,8 @@ export function extractVectorTables(vectors, items, viewport, readWords = null) 
     const { hLines, vLines, truncated } = extractVectorPrimitives(vectors);
     if (truncated) return { tables: [], nonTableItems: items };
 
-    const lattice = extractLatticeTables(hLines, vLines, horizontalItems, viewport, medH, readWords);
+    const rawLattice = extractLatticeTables(hLines, vLines, horizontalItems, viewport, medH, readWords);
+    const lattice = rawLattice.filter(t => !isSplitNumericLatticeShard(t, rawLattice, horizontalItems, medH));
     const consumed = new Set();
     for (const t of lattice) {
         for (const it of t.consumed) consumed.add(it);
@@ -1040,7 +1213,7 @@ export function extractVectorTables(vectors, items, viewport, readWords = null) 
         h.coord >= t.yTop - 3 && h.coord <= t.yBottom + 3
         && h.start >= t.bbox.x - 5 && h.end <= t.bbox.x + t.bbox.width + 5));
 
-    const booktabs = extractBooktabsTables(
+    const rawBooktabs = extractBooktabsTables(
         remainingH,
         horizontalItems,
         viewport,
@@ -1048,6 +1221,7 @@ export function extractVectorTables(vectors, items, viewport, readWords = null) 
         consumed,
         VECTOR_TABLE_LIMITS.maxTablesPerPage - lattice.length,
     );
+    const booktabs = rawBooktabs.filter(t => !hasUnconsumedAdjacentNumericColumns(t, horizontalItems, consumed, medH));
     for (const t of booktabs) {
         for (const it of t.consumed) consumed.add(it);
     }

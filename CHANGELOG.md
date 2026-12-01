@@ -15,6 +15,13 @@
 - Recover ruled scanned tables with grid and booktabs layouts.
 - Sample aggregate parser and OCR worker memory and terminate descendants on timeout or a sampled violation.
 - Batch pinned FP32 embeddings and return schema-valid semantic-only search results.
+- Open legacy PDFs whose cross-reference tables use CR-only (`\r`) line endings.
+- Bridge segmented column-spacer rules and recover detached year/super-headers so multi-year financial tables stay aligned in a single table (`EXTRACTION_REVISION = 36`).
+- Keep adjacent full-width booktabs rules separate across narrow positive gutters (`EXTRACTION_REVISION = 37`).
+- Use the standalone rule width cutoff when bridging segmented rules so independent booktabs tables on narrow pages stay separate (`EXTRACTION_REVISION = 38`).
+- Add opt-in `tableDetail: "compact"` on `pdf_get_element` while keeping `tableDetail: "full"` and strict bounds validation as the default.
+- Preserve explicit `png`/`jpeg` format requests on `pdf_render_page` (bounding JPEG fallback to `format: "auto"`/omitted) and apply one consistent pixel-based token estimator (`non-image text bytes/4 + pixels/750`) across inline admission and reported `budget.usage.estimatedTokens`.
+- Add an offline self-serve verified-citation demo (`examples/demo-verified-citations.mjs`) with an original 24-page sample report (`evaluation/samples/sample-annual-report.pdf`), crop proof, and walkthrough GIF.
 
 ## 3.2.0
 

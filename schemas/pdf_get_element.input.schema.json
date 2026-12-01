@@ -45,6 +45,13 @@
       },
       "additionalProperties": false
     },
+    "tableDetail": {
+      "type": "string",
+      "enum": [
+        "compact",
+        "full"
+      ]
+    },
     "cursor": {
       "type": "string",
       "minLength": 1

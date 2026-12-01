@@ -263,7 +263,7 @@ export const TableSelectionSchema = z.object({
     rowStart: z.number().int().min(1).optional(), rowEnd: z.number().int().min(1).optional(),
     columnStart: z.number().int().min(1).optional(), columnEnd: z.number().int().min(1).optional(), includeHeaders: z.boolean().optional(),
 });
-export const GetElementSchema = z.object({ ...DocumentReference, elementId: z.string().min(1), tableSelection: TableSelectionSchema.optional(), cursor: z.string().min(1).optional(), budget: BudgetSchema });
+export const GetElementSchema = z.object({ ...DocumentReference, elementId: z.string().min(1), tableSelection: TableSelectionSchema.optional(), tableDetail: z.enum(['compact', 'full']).optional(), cursor: z.string().min(1).optional(), budget: BudgetSchema });
 export const RenderPageSchema = z.object({
     ...DocumentReference, page: z.number().int().min(1), bbox: z.union([BoundingBoxSchema, LegacyBoundingBoxSchema]).optional(),
     format: z.enum(['auto', 'png', 'jpeg']).optional(), maxDimension: z.number().int().min(64).max(4096).optional(),

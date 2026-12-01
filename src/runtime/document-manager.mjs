@@ -753,9 +753,11 @@ export class DocumentManager {
                     };
                 }
                 const resolvedBudget = resolveBudget(args.budget);
+                const tableDetail = args.tableDetail || 'full';
                 const cursorArguments = {
                     elementId: args.elementId,
                     tableSelection: args.tableSelection || null,
+                    tableDetail,
                     requestedBudget: args.budget || null,
                     hardBudgetFingerprint: fingerprint(HARD_BUDGET),
                 };
@@ -770,7 +772,7 @@ export class DocumentManager {
                     responseBytes: Math.floor(Math.min(resolvedBudget.responseBytes, args._wireResponseBytes ?? resolvedBudget.responseBytes) * 0.65),
                     estimatedTokens: Math.floor(Math.min(resolvedBudget.estimatedTokens, args._wireEstimatedTokens ?? resolvedBudget.estimatedTokens) * 0.65),
                 };
-                const selected = selectTable(element, args.tableSelection || {}, boundedBudget, cursorPosition.offset || 0);
+                const selected = selectTable(element, args.tableSelection || {}, boundedBudget, cursorPosition.offset || 0, { tableDetail });
                 const nextCursor = selected.nextOffset === null ? null : this.cursors.encode({
                     documentId: state.model.documentId,
                     extractionFingerprint: state.model.extractionFingerprint,

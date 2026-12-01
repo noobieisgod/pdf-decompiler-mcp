@@ -37,6 +37,17 @@ test('malformed fixture preflight uses stable sanitized parser codes', async () 
     }
 });
 
+test('validatePdfBytes accepts ISO 32000-1 CR-only xref line endings', () => {
+    const config = loadConfig({ maxDocumentBytes: 20_000_000 });
+    const body = '%PDF-1.4\r1 0 obj\r<< /Type /Catalog >>\rendobj\r';
+    const xrefOffset = Buffer.byteLength(body, 'latin1');
+    const crPdf = Buffer.from(
+        `${body}xref\r0 2 \r0000000000 65535 f\r\n0000000009 00000 n\r\ntrailer\r<< /Size 2 /Root 1 0 R >>\rstartxref\r${xrefOffset}\r%%EOF\r`,
+        'latin1',
+    );
+    assert.doesNotThrow(() => validatePdfBytes(crPdf, config));
+});
+
 test('an empty incremental cross-reference section requires a usable previous section', async t => {
     const original = await fs.readFile(path.join(fixtureRoot, 'text.pdf'));
     const prior = Number(/startxref\s+(\d+)/.exec(original.toString('latin1'))[1]);

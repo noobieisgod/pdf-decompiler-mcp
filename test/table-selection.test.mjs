@@ -82,3 +82,39 @@ test('pdf_get_element binds table continuations and repeats only header context'
     assert.equal(new Set(selectedRows).size, 26);
     await assert.rejects(manager.getElement({ ...reference, tableSelection: { rowStart: 6, rowEnd: 30 }, cursor: first.nextCursor }), { code: 'changed_cursor_arguments' });
 });
+
+test('pdf_get_element preserves full cell provenance by default, supports explicit compact detail, and rejects incompatible cursors or out-of-bounds ranges', async t => {
+    const { config } = await temporaryConfig(t, { cacheMode: 'none' });
+    const raw = rawDocument(1);
+    raw.pages[0].tables = [{ data: Array.from({ length: 12 }, (_, row) => ['Column A', 'Column B'].map((header, column) => row === 0 ? header : `Row ${row + 1} column ${column + 1} ${'x'.repeat(40)}`)) }];
+    const bytes = Buffer.from('%PDF-table-detail-contract');
+    const model = buildCanonicalModel(bytes, raw, config, 'deps');
+    const manager = await new DocumentManager(config).init();
+    t.after(() => manager.close());
+    await manager.activate(model, bytes, buildBm25(model));
+
+    const baseRef = { documentId: model.documentId, extractionFingerprint: model.extractionFingerprint, elementId: 'table:1:1' };
+    // Default (omitting tableDetail) must preserve per-cell detail for existing callers
+    const full = await manager.getElement({ ...baseRef, tableSelection: { rowStart: 1, rowEnd: 4 } });
+    assert.ok(full.element.cells.length >= 8, 'default pdf_get_element must preserve per-cell detail');
+    assert.ok(full.element.cells.every(cell => cell.id && cell.row >= 1 && cell.column >= 1));
+
+    // Explicit compact detail omits cells while preserving full rows, text, and table citation
+    const compact = await manager.getElement({ ...baseRef, tableSelection: { rowStart: 1, rowEnd: 12 }, tableDetail: 'compact' });
+    assert.equal(compact.element.cells.length, 0);
+    assert.equal(compact.element.rows.length, 12);
+    assert.ok(compact.element.text.includes('Row 12 column 2'));
+    assert.equal(compact.citations[0].elementId, 'table:1:1');
+
+    // Changing tableDetail across a cursor continuation must be rejected
+    const paged = await manager.getElement({ ...baseRef, budget: { responseBytes: 3000, estimatedTokens: 1200 } });
+    assert.ok(paged.nextCursor);
+    await assert.rejects(
+        manager.getElement({ ...baseRef, tableDetail: 'compact', budget: { responseBytes: 3000, estimatedTokens: 1200 }, cursor: paged.nextCursor }),
+        { code: 'changed_cursor_arguments' },
+    );
+
+    // Out-of-bounds upper selection and stale extractionFingerprint must be rejected
+    await assert.rejects(manager.getElement({ ...baseRef, tableSelection: { rowStart: 1, rowEnd: 99 } }), { code: 'INVALID_TABLE_SELECTION' });
+    await assert.rejects(manager.getElement({ ...baseRef, extractionFingerprint: '0'.repeat(64) }), { code: 'stale_reference' });
+});

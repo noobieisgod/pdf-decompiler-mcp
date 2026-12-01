@@ -56,7 +56,7 @@ The full Markdown string appears once in structured content. Compact text contai
 
 Requires `documentId`, `extractionFingerprint`, and `elementId`. The fingerprint is mandatory. Missing or unavailable-generation IDs return `stale_reference`; they never resolve by ordinal in another generation.
 
-For tables, optional `tableSelection` uses one-based inclusive row and column bounds. Omitted bounds select the canonical range. `includeHeaders` defaults to true. Non-table elements reject table selections. Results retain canonical row numbers, column numbers, cell IDs, spans, and citations and report total dimensions, selected range, context rows, and partial status.
+For tables, optional `tableSelection` uses one-based inclusive row and column bounds within canonical table dimensions. Omitted bounds select the canonical range; reversed or out-of-bounds selections return `INVALID_TABLE_SELECTION`. `includeHeaders` defaults to true. `tableDetail` defaults to `full`, retaining canonical row numbers, column numbers, cell IDs, spans, and per-cell bounding boxes; set `tableDetail: "compact"` to omit per-cell arrays while keeping full selected rows, text, table bbox, and citations. Changing `tableDetail` or `tableSelection` on a continuation returns `changed_cursor_arguments`. Non-table elements reject table selections. Results report total dimensions, selected range, context rows, and partial status.
 
 When a slice continues, canonical header rows may repeat as `contextRow: true`. They count fully toward budgets but do not advance canonical progress. A response containing only repeated context is invalid. Oversized rows are omitted explicitly rather than silently truncated, and the signed cursor continues only when new selected content or a progress-bearing omission remains.
 
@@ -65,11 +65,11 @@ When a slice continues, canonical header rows may repeat as `contextRow: true`. 
 Renders a full page or bounding box with format `auto`, `png`, or `jpeg`, bounded dimension, image budget, and `imageDelivery`.
 
 - `auto` image delivery returns a resource link because the selected MCP protocol does not negotiate a generic inline-image capability.
-- `inline` returns image content only when explicitly requested and within response bytes.
+- `inline` returns image content only when explicitly requested and within both full wire `responseBytes` and `estimatedTokens` (measured consistently as non-image envelope UTF-8 bytes divided by four plus pixel-based `estimatedImageTokens`). If an inline image exceeds budget, it falls back to a resource link with `inline_image_omitted`.
 - `resource` returns an immutable read-only URI.
 - The compact text block always contains the URI.
 
-Full-page auto format is PNG. A crop on a page classified as visual may use JPEG quality 0.75. Explicit format overrides auto selection.
+Full-page auto format is PNG. A crop on a page classified as visual may use JPEG quality 0.75. When `format` is `auto` (or omitted) and `imageDelivery` is `inline`, an auto-selected PNG that exceeds `responseBytes` may fall back to JPEG quality 0.75 before downgrading to a resource link, with the actual `mimeType` reflected in both content and structured data. Explicit `png` or `jpeg` requests are never converted to another format.
 
 ## `pdf_close`
 

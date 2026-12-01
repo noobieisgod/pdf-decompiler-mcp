@@ -13,13 +13,34 @@ Local-first describes this MCP server, not necessarily the entire AI stack. Your
 ## What it does
 
 - Search a PDF without loading every page into model context.
-- Retrieve cited paragraphs, headings, tables, links, annotations, and Markdown.
-- Start in low-token text mode, then request figures or page renders only when needed.
+- Retrieve cited paragraphs, headings, tables, links, annotations, and Markdown with exact bounding boxes.
+- Start in low-token text mode, then request bounded crops or page renders only when visual verification is needed.
 - Read image-only scans locally with Tesseract or opt-in RapidOCR.
 - Keep PDF parsing, OCR, indexing, and cache storage local with no server telemetry.
 - Handle large documents with hard budgets and resumable cursors.
 
 For most users, setup is three steps: install the server, run `doctor`, and connect one desktop app. The technical model, cache, security, and retrieval contracts remain documented below for users who need them.
+
+## See it work before installing
+
+Below is a real offline stdio run on the bundled 24-page original sample report ([`evaluation/samples/sample-annual-report.pdf`](evaluation/samples/sample-annual-report.pdf)) for a normal user question where units and adjacent years are easy to confuse:
+
+> **Prompt:** *"What was Northwind Instruments' FY2024 consolidated net income in USD millions, and how can I verify the row, column, and units?"*
+>
+> **Exact verified answer:** **\$128.4 million** (physical page 14, `table:14:1`; FY2022 = \$84.5M, FY2023 = \$109.2M).
+>
+> **Why the second-best hit would mislead:** `pdf_search("Net income")` also surfaces page 6 (`table:6:1`), which reports Industrial Sensors *segment* net income (\$44,900) in **USD thousands** before corporate overhead and taxes. Reading the aligned table and inspecting the bounded page-14 crop shows the consolidated title, `(in USD millions)` units, all three year columns, and the exact `Net income` row at a glance.
+
+![Self-serve verified citation walkthrough](docs/assets/demo-walkthrough.gif)
+
+Run the exact demo locally from a checkout (or pass your own PDF path as an argument):
+
+```powershell
+npm ci
+node examples/demo-verified-citations.mjs
+```
+
+The standalone cropped proof image returned by `pdf_render_page` is saved at [`docs/assets/demo-crop-proof.png`](docs/assets/demo-crop-proof.png).
 
 ## Requirements
 
@@ -151,7 +172,7 @@ The legacy `extract_pdf_content` tool has been removed and is not aliased. See [
 
 Every element, citation, asset, render, canonical export, and `pdf-decompiler://` resource URI carries the extraction fingerprint. A reference from another generation returns a structured stale-reference error. Active cached generations are immutable and protected by leases during retrieval, rendering, rebuilds, deletion, and eviction.
 
-Canonical format version 4 and extraction revision 35 preserve displayed-page geometry, recover tagged table cells, order native vertical Japanese columns, and support optional RapidOCR and ruled scanned-table extraction. Earlier extraction caches are regenerated. Public bboxes use PDF points after CropBox and rotation, with a top-left origin. Link text is string or null, internal destinations are structured, and annotation subtype, content, geometry, authorship, dates, color, flags, and reply provenance are retained where available. Blocks represent headings, text, ordered or unordered lists, and code independently from native or OCR origin. Image-region OCR references its canonical figure. Page OCR reports accepted, partial, rejected, or not-attempted region status, and rejected text is not indexed or returned. Reading-order, table, OCR-confidence, and link-overlap thresholds are internal heuristics.
+Canonical format version 4 and extraction revision 38 preserve displayed-page geometry, recover tagged table cells, order native vertical Japanese columns, and support optional RapidOCR and ruled scanned-table extraction. Earlier extraction caches are regenerated. Public bboxes use PDF points after CropBox and rotation, with a top-left origin. Link text is string or null, internal destinations are structured, and annotation subtype, content, geometry, authorship, dates, color, flags, and reply provenance are retained where available. Blocks represent headings, text, ordered or unordered lists, and code independently from native or OCR origin. Image-region OCR references its canonical figure. Page OCR reports accepted, partial, rejected, or not-attempted region status, and rejected text is not indexed or returned. Reading-order, table, OCR-confidence, and link-overlap thresholds are internal heuristics.
 
 Raster and vector content share one bounded PDF.js operator inspection. Vector bounds may be conservative and are labeled exact, approximate, or unknown. Meaningful vector-only pages are never blank. Uncertain visual pages emit `visual_unknown` and expose a deferred, budgeted, generation-bound render without eager full-page rendering during decomposition.
 
@@ -277,6 +298,10 @@ See [`docs/PROVENANCE.md`](docs/PROVENANCE.md) for the ownership confirmation an
 - [`docs/PRIVACY.md`](docs/PRIVACY.md)
 - [`docs/CLIENT-COMPATIBILITY.md`](docs/CLIENT-COMPATIBILITY.md)
 - [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md)
+- [`docs/COMPETITIVE-LANDSCAPE.md`](docs/COMPETITIVE-LANDSCAPE.md)
+- [`docs/AGENT-WORKFLOW-EVALUATION.md`](docs/AGENT-WORKFLOW-EVALUATION.md)
+- [`docs/PROMOTION-READINESS.md`](docs/PROMOTION-READINESS.md)
+- [`examples/demo-verified-citations.mjs`](examples/demo-verified-citations.mjs)
 - [`evaluation/README.md`](evaluation/README.md)
 - [`SECURITY.md`](SECURITY.md)
 - [`MIGRATION.md`](MIGRATION.md)

@@ -66,10 +66,15 @@ test('all tools expose input and output schemas and complete the workflow', asyn
     assert.ok(linked.content[0].text.includes(resource.uri));
     assert.ok((await client.readResource({ uri: resource.uri })).contents[0].blob);
     const inline = await client.callTool({ name: 'pdf_render_page', arguments: { ...reference, page: 1, maxDimension: 128, imageDelivery: 'inline' } });
-    assert.ok(inline.content.some(item => item.type === 'image'));
+    const inlineImage = inline.content.find(item => item.type === 'image');
+    assert.ok(inlineImage);
     const inlineBytes = Buffer.byteLength(JSON.stringify(inline));
+    const inlineTextBytes = Math.max(0, inlineBytes - Buffer.byteLength(inlineImage.data, 'utf8'));
     assert.equal(inline.structuredContent.budget.usage.responseBytes, inlineBytes + 1024);
-    assert.equal(inline.structuredContent.budget.usage.estimatedTokens, Math.ceil(inlineBytes / 4) + 256);
+    assert.equal(
+        inline.structuredContent.budget.usage.estimatedTokens,
+        Math.ceil(inlineTextBytes / 4) + 256 + inline.structuredContent.budget.usage.estimatedImageTokens,
+    );
     const closed = await client.callTool({ name: 'pdf_close', arguments: reference });
     assert.equal(closed.structuredContent.data.closed, true);
     assert.ok((await client.readResource({ uri: resource.uri })).contents[0].blob);
@@ -117,4 +122,53 @@ test('tool errors are structured and sanitized', async t => {
     assert.equal(result.isError, true);
     assert.equal(result.structuredContent.data.error.code, 'source_not_found');
     assert.ok(!JSON.stringify(result).includes('node:internal'));
+});
+
+test('pdf_render_page honors explicit PNG/JPEG, allows auto JPEG fallback, and applies one consistent token estimator', async t => {
+    const { client, source } = await connected(t);
+    const rasterPath = path.join(path.dirname(source), 'raster-photograph.pdf');
+    await fs.copyFile(path.resolve('test/fixtures/generated/raster-photograph.pdf'), rasterPath);
+    const opened = (await client.callTool({ name: 'pdf_open', arguments: { source: rasterPath, ocrPolicy: 'off' } })).structuredContent.data;
+    const reference = { documentId: opened.documentId, extractionFingerprint: opened.extractionFingerprint };
+
+    // 1. Explicit PNG + inline + maxDimension 768 at responseBytes=20,000 must NOT silently become JPEG
+    const pngTooLarge = await client.callTool({
+        name: 'pdf_render_page',
+        arguments: { ...reference, page: 1, maxDimension: 768, format: 'png', imageDelivery: 'inline', budget: { responseBytes: 20_000 } },
+    });
+    assert.equal(pngTooLarge.content.some(item => item.type === 'image'), false, 'oversized explicit PNG must fall back to resource_link');
+    const pngLink = pngTooLarge.content.find(item => item.type === 'resource_link');
+    assert.ok(pngLink);
+    assert.equal(pngLink.mimeType, 'image/png', 'explicit PNG must never silently convert to JPEG');
+    assert.equal(pngTooLarge.structuredContent.data.mimeType, 'image/png');
+    assert.ok(pngTooLarge.structuredContent.warnings.some(w => w.code === 'inline_image_omitted'));
+    assert.ok(pngTooLarge.structuredContent.budget.usage.responseBytes <= 20_000);
+
+    // 2. Explicit PNG + inline + maxDimension 768 at responseBytes=40,000 & estimatedTokens=4,000 delivers PNG with consistent reported tokens <= 4,000
+    const pngFits = await client.callTool({
+        name: 'pdf_render_page',
+        arguments: { ...reference, page: 1, maxDimension: 768, format: 'png', imageDelivery: 'inline', budget: { responseBytes: 40_000, estimatedTokens: 4_000 } },
+    });
+    const pngImg = pngFits.content.find(item => item.type === 'image');
+    assert.ok(pngImg, 'PNG within responseBytes and pixel token budget should deliver inline');
+    assert.equal(pngImg.mimeType, 'image/png');
+    assert.equal(pngFits.structuredContent.data.mimeType, 'image/png');
+    assert.ok(pngFits.structuredContent.budget.usage.responseBytes <= 40_000);
+    assert.ok(pngFits.structuredContent.budget.usage.estimatedTokens <= 4_000,
+        `reported estimatedTokens (${pngFits.structuredContent.budget.usage.estimatedTokens}) must match inline admission budget (<= 4000)`);
+    assert.equal(pngFits.structuredContent.warnings.some(w => w.code === 'inline_image_omitted'), false);
+
+    // 3. Auto format + inline + maxDimension 768 at responseBytes=20,000 may fall back to JPEG with accurate mimeType and consistent budget
+    const autoFallback = await client.callTool({
+        name: 'pdf_render_page',
+        arguments: { ...reference, page: 1, maxDimension: 768, format: 'auto', imageDelivery: 'inline', budget: { responseBytes: 20_000 } },
+    });
+    const autoImg = autoFallback.content.find(item => item.type === 'image');
+    assert.ok(autoImg, 'auto format should fall back to compact JPEG when PNG exceeds 20,000 bytes');
+    assert.equal(autoImg.mimeType, 'image/jpeg');
+    assert.equal(autoFallback.structuredContent.data.mimeType, 'image/jpeg');
+    assert.ok(autoFallback.structuredContent.budget.usage.responseBytes <= 20_000);
+    assert.ok(autoFallback.structuredContent.budget.usage.estimatedTokens <= autoFallback.structuredContent.budget.configured.estimatedTokens);
+
+    await client.callTool({ name: 'pdf_close', arguments: reference });
 });
