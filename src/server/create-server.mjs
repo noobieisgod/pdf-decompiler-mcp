@@ -216,7 +216,7 @@ export function createServer(manager) {
         title: 'PDF Decompiler MCP',
         version: pkg.version,
     }, {
-        instructions: 'Open the PDF, then use low-context retrieval first: pdf_search with citationDetail "compact" (and granularity "page" for broad navigation), or pdf_search_documents across 2–8 open PDFs. Read target pages with pdf_get_pages using mode "text", outputFormat "markdown", and citationDetail "compact". Read full tables with pdf_get_element (pass tableDetail "compact" when per-cell bounding boxes are not needed). When pdf_open or page signals show scanned/OCR pages or complex visual tables, call pdf_render_page with imageDelivery "inline" to inspect the page directly. Close every sourceId when finished.',
+        instructions: 'Open the PDF, then use low-context retrieval first: pdf_search with citationDetail "compact" (and granularity "page" for broad navigation), or pdf_search_documents across 2–8 open PDFs. If pdf_open or pdf_search reports unmapped_font_encoding, ocr_deferred_large_document, or search_text_coverage_incomplete, inspect pdf_document_info (including outline) to locate target pages and call pdf_open with documentId, extractionFingerprint, sourceId, and a targeted pages range to run on-demand OCR, or inspect with pdf_render_page. Read target pages with pdf_get_pages using mode "text", outputFormat "markdown", and citationDetail "compact". Read full tables with pdf_get_element (pass tableDetail "compact" when per-cell bounding boxes are not needed). When pdf_open or page signals show scanned/OCR pages or complex visual tables, call pdf_render_page with imageDelivery "inline" to inspect the page directly. Close every sourceId when finished.',
     });
 
     server.registerTool('pdf_open', {

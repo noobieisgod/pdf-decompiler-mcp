@@ -3,7 +3,7 @@ import { normalizeBBox, unionBBoxes } from './geometry.mjs';
 
 export const SCHEMA_VERSION = '3.0.0';
 export const CANONICAL_FORMAT_VERSION = 4;
-export const EXTRACTION_REVISION = 38;
+export const EXTRACTION_REVISION = 39;
 
 function cleanText(text) {
     return String(text ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
@@ -390,12 +390,26 @@ export function indexModel(model) {
 
 export function mergeCanonicalModels(current, incoming) {
     if (current.documentId !== incoming.documentId || current.extractionFingerprint !== incoming.extractionFingerprint) throw new Error('Cannot merge different document generations');
+    const incomingPageNumbers = new Set(incoming.pages.map(page => page.number));
     const pages = new Map(current.pages.map(page => [page.number, page]));
     incoming.pages.forEach(page => pages.set(page.number, page));
-    const elements = new Map(current.elements.map(element => [element.id, element]));
+    const elements = new Map(
+        current.elements
+            .filter(element => !incomingPageNumbers.has(element.page))
+            .map(element => [element.id, element]),
+    );
     incoming.elements.forEach(element => elements.set(element.id, element));
-    const assets = new Map(current.assets.map(asset => [asset.id, asset]));
+    const assetPage = asset => {
+        const match = /^asset:(\d+):/.exec(asset.id);
+        return match ? Number(match[1]) : asset.deferredRender?.page ?? null;
+    };
+    const assets = new Map(
+        current.assets
+            .filter(asset => !incomingPageNumbers.has(assetPage(asset)))
+            .map(asset => [asset.id, asset]),
+    );
     incoming.assets.forEach(asset => assets.set(asset.id, asset));
+    const retainedWarnings = (current.warnings || []).filter(warning => !incomingPageNumbers.has(warning.page));
     return {
         ...current,
         metadata: incoming.metadata || current.metadata,
@@ -405,6 +419,6 @@ export function mergeCanonicalModels(current, incoming) {
         assets: [...assets.values()].sort((a, b) => a.id.localeCompare(b.id)),
         processedPages: pages.size,
         partial: incoming.partial,
-        warnings: dedupeRecords([...current.warnings, ...incoming.warnings]),
+        warnings: dedupeRecords([...retainedWarnings, ...incoming.warnings]),
     };
 }

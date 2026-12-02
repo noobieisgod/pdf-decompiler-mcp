@@ -48,6 +48,30 @@ export function getMupdfDocOutline(mupdfDoc) {
     }
 }
 
+export function inspectMupdfPageTextEncoding(mupdfDoc, pageNumber) {
+    let page;
+    let structured;
+    try {
+        page = mupdfDoc.loadPage(pageNumber - 1);
+        structured = page.toStructuredText();
+        const compact = structured.asText().replace(/\s+/gu, '');
+        const nonWhitespaceChars = compact.length;
+        const unmappedChars = (compact.match(/[\u0000-\u0008\u000E-\u001F\u007F\uFFFD]/gu) || []).length;
+        const unmappedRatio = nonWhitespaceChars > 0 ? unmappedChars / nonWhitespaceChars : 0;
+        return {
+            nonWhitespaceChars,
+            unmappedChars,
+            unmappedRatio,
+            corrupted: nonWhitespaceChars >= 20 && unmappedRatio >= 0.25,
+        };
+    } catch {
+        return null;
+    } finally {
+        structured?.destroy?.();
+        page?.destroy?.();
+    }
+}
+
 export function readMupdfTableEvidence(document, pageNumber, viewport, selectBands) {
     const page = document.loadPage(pageNumber - 1);
     let structured;

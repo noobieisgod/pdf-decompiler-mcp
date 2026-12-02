@@ -14,6 +14,7 @@ import { loadPdfSource } from '../security/source.mjs';
 import { applyFairPageBudget, applyResultBudget, estimatedTokensForBytes, HARD_BUDGET, normalizePageOrder, resolveBudget } from './budget.mjs';
 import { CursorCodec } from './cursor.mjs';
 import { selectTable } from './table-selection.mjs';
+import { buildTableContext, findMatchingTableRowIndexes } from './table-context.mjs';
 import { runExtractionSubprocess, runRenderSubprocess } from './subprocess.mjs';
 import { timingMark } from './timing.mjs';
 
@@ -31,13 +32,29 @@ function completeDocument(model) {
     return model.processedPages === model.totalPages && !model.partial;
 }
 
+function hasDeferredOcr(page) {
+    return Boolean(page)
+        && page.extractionMode === 'visual_fallback'
+        && !page.ocr?.attempted
+        && (page.warnings || []).some(warning => warning.code === 'ocr_deferred_large_document');
+}
+
+function isUncertainTextPage(page) {
+    return page.extractionMode === 'error'
+        || page.extractionMode === 'visual_fallback'
+        || page.ocr.rejectedRegions > 0
+        || (!page.visualSignals.hasText && !page.ocr.accepted && page.visualType !== 'none')
+        || ((page.warnings || []).some(warning => warning.code === 'unmapped_font_encoding') && !page.ocr.accepted);
+}
+
 function textCoverage(model, pages) {
     const scope = pages ? new Set(pages) : null;
     const requested = scope ? model.pages.filter(page => scope.has(page.number)) : model.pages;
+    const uncertainList = requested.filter(isUncertainTextPage);
     return {
         unprocessedPages: (scope?.size ?? model.totalPages) - requested.length,
-        uncertainPages: requested.filter(page => page.extractionMode === 'error' || page.ocr.rejectedRegions > 0
-            || (!page.visualSignals.hasText && !page.ocr.accepted && page.visualType !== 'none')).length,
+        uncertainPages: uncertainList.length,
+        uncertainPageNumbers: uncertainList.map(page => page.number),
     };
 }
 
@@ -186,7 +203,8 @@ export class DocumentManager {
         const key = stateKey(model.documentId, model.extractionFingerprint);
         const existing = this.states.get(key);
         if (existing) return existing;
-        const diskBacked = !model.partial && this.config.cache.mode !== 'none';
+        const hasDeferred = model.pages.some(hasDeferredOcr);
+        const diskBacked = !model.partial && !hasDeferred && this.config.cache.mode !== 'none';
         if (diskBacked && !persisted) await this.cache.saveGeneration(model, pdfBytes);
         const leaseId = diskBacked ? await this.cache.acquireLease(model.documentId, model.extractionFingerprint) : null;
         const state = {
@@ -328,10 +346,10 @@ export class DocumentManager {
     async openActiveScope(state, { pages, maxImageDimension }) {
         const requestedPages = openScopePages(pages, state.model.totalPages);
         if (!pages) return { cacheHit: true, requestedPages };
-        const processed = new Set(state.model.pages.map(page => page.number));
-        const missing = requestedPages.filter(page => !processed.has(page));
-        if (missing.length) await this.extendOpen(state, pageIntervals(missing), maxImageDimension);
-        return { cacheHit: missing.length === 0, requestedPages };
+        const pageMap = new Map(state.model.pages.map(page => [page.number, page]));
+        const toExtract = requestedPages.filter(page => !pageMap.has(page) || hasDeferredOcr(pageMap.get(page)));
+        if (toExtract.length) await this.extendOpen(state, pageIntervals(toExtract), maxImageDimension);
+        return { cacheHit: toExtract.length === 0, requestedPages };
     }
 
     openResult(state, descriptor, { cacheHit, requestedPages = [] }) {
@@ -400,7 +418,8 @@ export class DocumentManager {
             }
             : null;
         const indexes = indexModel(model);
-        if (!model.partial && !state.persisted && this.config.cache.mode !== 'none') {
+        const hasDeferred = model.pages.some(hasDeferredOcr);
+        if (!model.partial && !hasDeferred && !state.persisted && this.config.cache.mode !== 'none') {
             await this.cache.saveGeneration(model, state.pdfBytes);
             state.leaseId = await this.cache.acquireLease(model.documentId, model.extractionFingerprint);
             state.persisted = true;
@@ -519,19 +538,38 @@ export class DocumentManager {
         }) : 0;
         const requestedBudget = resolveBudget(args.budget);
         const terms = strategy === 'phrase' || strategy === 'full_text' ? tokenize(args.query) : null;
+        const pageElementsMap = new Map();
+        const elementsForPage = pageNum => {
+            if (!pageElementsMap.has(pageNum)) {
+                pageElementsMap.set(pageNum, model.elements.filter(el => el.page === pageNum));
+            }
+            return pageElementsMap.get(pageNum);
+        };
         const bounded = applyResultBudget(results, searchSelectionBudget(args, requestedBudget), start, {
             prepare: result => {
                 const hit = terms ? citeMatchingTableCell(result, elements, terms, strategy === 'phrase') : result;
-                if (!compactCitations) return hit;
-                const { citation, citations, ...evidence } = hit;
+                const targetElement = elements.get(hit.citation?.elementId || hit.id);
+                const tableContext = targetElement?.type === 'table'
+                    ? buildTableContext(targetElement, elementsForPage(targetElement.page), terms ? findMatchingTableRowIndexes(targetElement, terms, strategy === 'phrase') : null)
+                    : null;
+                const enriched = tableContext ? { ...hit, tableContext } : hit;
+                if (!compactCitations) return enriched;
+                const { citation, citations, ...evidence } = enriched;
                 const refs = citations?.filter(value => value !== citation).map(citationRef);
                 return { ...evidence, citation: citationRef(citation), ...(refs?.length ? { citations: refs } : {}) };
             },
         });
         const nextCursor = bounded.nextOffset === null ? null : this.cursors.encode({ documentId: state.model.documentId, extractionFingerprint: state.model.extractionFingerprint, operation: 'pdf_search', argumentsValue: cursorArguments, position: bounded.nextOffset });
-        const { unprocessedPages, uncertainPages } = textCoverage(model, args.pages);
-        if (!results.length && (unprocessedPages || uncertainPages)) {
-            warnings.push({ code: 'search_text_coverage_incomplete', message: 'Some requested pages were unprocessed or may contain unread text. Inspect page status before treating zero results as absence.' });
+        const { unprocessedPages, uncertainPages, uncertainPageNumbers } = textCoverage(model, args.pages);
+        if (unprocessedPages || uncertainPages) {
+            const rangeDetail = uncertainPageNumbers.length ? ` Unreadable or deferred-OCR pages: ${pageRanges(uncertainPageNumbers)}.` : '';
+            const recoveryHint = uncertainPageNumbers.length
+                ? ' Check pdf_document_info outline/pages and call pdf_open with documentId, extractionFingerprint, sourceId, and targeted pages to run on-demand OCR, or use pdf_render_page.'
+                : ' Inspect page status before treating missing results as absence.';
+            warnings.push({
+                code: 'search_text_coverage_incomplete',
+                message: `Search did not cover all requested pages (${unprocessedPages} unprocessed, ${uncertainPages} uncertain).${rangeDetail}${recoveryHint}`,
+            });
         }
         return {
             query: args.query,
@@ -596,9 +634,10 @@ export class DocumentManager {
             if (bounded.nextOffset === start) {
                 throw new PdfDecompilerError('response_budget_exceeded', 'The next search result exceeds the budget. Use a larger budget and restart the search.');
             }
-            const documents = models.map(({ documentId, extractionFingerprint, ...model }) => ({
-                documentId, extractionFingerprint, ...textCoverage(model),
-            }));
+            const documents = models.map(({ documentId, extractionFingerprint, ...model }) => {
+                const { unprocessedPages, uncertainPages } = textCoverage(model);
+                return { documentId, extractionFingerprint, unprocessedPages, uncertainPages };
+            });
             const nextCursor = bounded.nextOffset === null ? null : this.cursors.encode({ ...cursor, position: bounded.nextOffset });
             const documentComplete = models.every(completeDocument);
             return {
@@ -780,9 +819,12 @@ export class DocumentManager {
                     argumentsValue: cursorArguments,
                     position: { offset: selected.nextOffset },
                 });
+                const pageElements = state.model.elements.filter(el => el.page === element.page);
+                const tableContext = buildTableContext(element, pageElements);
                 return {
                     element: selected.element,
                     tableSelection: selected.tableSelection,
+                    ...(tableContext ? { tableContext } : {}),
                     citations: [element.citation],
                     omissions: selected.omissions,
                     budget: { ...selected.budget, configured: resolvedBudget },

@@ -19,7 +19,7 @@ const MIN_OCR_RESOLUTION_RETRY_SCALE = 1.25;
 function buildRuntimeRenderNotice(kind) {
     return `(${kind} unavailable in the current runtime)`;
 }
-export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, readTableEvidence, withPageVectors, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
+export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, readTableEvidence, withPageVectors, textEncoding, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
     const {
         allowImageRendering = true,
         allowOcr = true,
@@ -31,6 +31,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
         rapidOcrSession = null,
         skipRapidOcrProbe = false,
         ocrLanguages = 'eng',
+        deferOcr = false,
     } = options;
     const useRapidOcr = ocrEngine === 'rapidocr';
     const rapidOcrAvailable = () => Boolean(rapidOcrSession) && (skipRapidOcrProbe || detectRapidOcr(rapidocrPython));
@@ -52,7 +53,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
     const imagePlacements = visualInspection.placements;
     const annotations = annotationResult.annotations.map(annotation => ({ ...annotation, page: pageNum }));
     const initialLayout = buildTextBlocks(bodyItems, viewport);
-    const pageProfile = buildPageProfile(pageNum, bodyItems, initialLayout.blocks, imagePlacements, viewport, [...annotations, ...annotationResult.links], strippedByBoilerplate, visualInspection.visualSignals);
+    const pageProfile = buildPageProfile(pageNum, bodyItems, initialLayout.blocks, imagePlacements, viewport, [...annotations, ...annotationResult.links], strippedByBoilerplate, visualInspection.visualSignals, textEncoding);
     const routing = decidePageRouting(pageProfile);
     let extractionMode = routing.extractionMode;
     let routingMode = routing.routingMode;
@@ -68,6 +69,12 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
     let rawTextBlocks = [];
     const extractionWarnings = [...annotationResult.warnings];
     if (pageProfile.visualType === 'unknown') extractionWarnings.push({ code: 'visual_unknown' });
+    if (pageProfile.unmappedTextEncoding) {
+        extractionWarnings.push({
+            code: 'unmapped_font_encoding',
+            message: 'Native PDF font encoding is unmapped or corrupted; native text was discarded in favor of OCR or visual fallback.',
+        });
+    }
     let ocrAttempted = false;
     let ocrAccepted = false;
     let ocrReason = null;
@@ -81,7 +88,16 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
     }
 
     if (shouldTryOcr(routing)) {
-        if (!allowOcr) {
+        if (deferOcr) {
+            extractionMode = 'visual_fallback';
+            routingMode = 'page_visual_fallback';
+            contentClass = 'scan_like';
+            ocrReason = 'Deferred automatic OCR on large document; call pdf_open with documentId, extractionFingerprint, sourceId, and targeted pages to run OCR on demand, or call pdf_render_page.';
+            extractionWarnings.push({
+                code: 'ocr_deferred_large_document',
+                message: 'Automatic OCR was deferred on this large document. Call pdf_open with documentId, extractionFingerprint, sourceId, and targeted pages to run OCR on demand, or call pdf_render_page.',
+            });
+        } else if (!allowOcr) {
             extractionMode = 'visual_fallback';
             routingMode = 'page_visual_fallback';
             contentClass = 'scan_like';
@@ -113,7 +129,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                     fullPageHeight: viewport.height,
                 };
                 let ocrResult = await rapidOcrSession.recognize(await raster.encode('png'), pageNum, geometry, deadline);
-                if (ocrResult.ok && pageProfile.visualType === 'raster') {
+                if (ocrResult.ok && (pageProfile.visualType === 'raster' || pageProfile.unmappedTextEncoding)) {
                     ocrResult = extractRapidOcrTables(raster, geometry, ocrResult, pageNum);
                 }
                 if (ocrResult.warnings?.length) extractionWarnings.push(...ocrResult.warnings);
@@ -176,10 +192,11 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                         const corrected = await runDeskewedOcr(canvas, pageNum, geometry, ocrLanguages, deadline, gridRetry).catch(() => null);
                         if (corrected) return corrected;
                     }
-                    const readTables = pageProfile.visualType === 'raster'
+                    const useOcrTableRecovery = pageProfile.visualType === 'raster' || Boolean(pageProfile.unmappedTextEncoding);
+                    const readTables = useOcrTableRecovery
                         ? result => extractScannedTables(canvas, geometry, result) : null;
                     const result = await runTesseractOcr(await canvas.encode('png'), pageNum, {
-                        ...geometry, dpi: pageProfile.visualType === 'raster' && dpi > 72 && dpi <= 600 ? dpi : undefined,
+                        ...geometry, dpi: useOcrTableRecovery && dpi > 72 && dpi <= 600 ? dpi : undefined,
                     }, ocrLanguages, deadline, highestResolution ? readTables : null);
                     if (!readTables || !result.ok || result.correctedRotation || result.tables) return result;
                     const refined = gridRetry ? await retryRuledGrid(canvas, geometry, result, gridRetry).catch(() => null) : null;
@@ -205,7 +222,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                         pageNum, languages: ocrLanguages, deadline, maxDimension: maxOcrRetryDim, renderPage: renderFullPageCanvas,
                     }).catch(() => ocrResult);
                 }
-                if (!ocrResult.ok && ocrResult.confidence && pageProfile.visualType === 'raster') {
+                if (!ocrResult.ok && ocrResult.confidence && (pageProfile.visualType === 'raster' || pageProfile.unmappedTextEncoding)) {
                     let lastDimension = Math.max(initialRaster.width, initialRaster.height);
                     for (const dimension of [maxOcrDim, maxOcrRetryDim]) {
                         if (Date.now() >= deadline) break;
@@ -253,7 +270,9 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
     }
 
     if (extractionMode === 'visual_fallback') {
-        fallbackReason = ocrReason ?? 'Low-text page routed to whole-page visual fallback';
+        fallbackReason = pageProfile.unmappedTextEncoding
+            ? `Native PDF text uses an unmapped or corrupted font encoding (${ocrReason ?? 'OCR unavailable'})`
+            : (ocrReason ?? 'Low-text page routed to whole-page visual fallback');
         if (!allowVisualFallback) {
             const noRasterText = pageProfile.visualType === 'raster' && !rawItems.some(item => item.str.trim());
             const visualNotice = noRasterText ? 'No native text was extracted from this image-only page. ' : '';

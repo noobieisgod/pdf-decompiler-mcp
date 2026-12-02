@@ -157,6 +157,7 @@ export function extractVectorPrimitives(vectors) {
     const rawH = [];
     const rawV = [];
     const cellRects = [];
+    const bandRects = [];
     const exceedsRawBudget = () => (rawH.length + rawV.length) > VECTOR_TABLE_LIMITS.maxRawSegments;
 
     for (const [l, t, r, b, isStroked, isRectangle] of vectors) {
@@ -168,6 +169,9 @@ export function extractVectorPrimitives(vectors) {
             rawH.push({ coord: (t + b) / 2, start: l, end: r });
         } else if (w <= LINE_MAX_THICKNESS && h >= 8) {
             rawV.push({ coord: (l + r) / 2, start: t, end: b });
+        } else if (isRectangle && w >= 2 && h >= 6 && h <= 40 && !isStroked) {
+            bandRects.push([l, t, r, b]);
+            if (w >= 14 && h >= 8) cellRects.push([l, t, r, b, false]);
         } else if (isRectangle && w >= 14 && h >= 8) {
             cellRects.push([l, t, r, b, isStroked]);
             if (isStroked) {
@@ -178,6 +182,35 @@ export function extractVectorPrimitives(vectors) {
             }
         }
         if (exceedsRawBudget()) return { hLines: [], vLines: [], truncated: true };
+    }
+    if (bandRects.length >= 4) {
+        bandRects.sort((a, b) => Math.abs(a[1] - b[1]) > 1.5 ? a[1] - b[1] : a[0] - b[0]);
+        const mergedBands = [];
+        for (const rect of bandRects) {
+            const prev = mergedBands.at(-1);
+            if (prev && Math.abs(prev[1] - rect[1]) <= 1.5 && Math.abs(prev[3] - rect[3]) <= 1.5 && rect[0] <= prev[2] + 2.5) {
+                prev[2] = Math.max(prev[2], rect[2]);
+                prev[1] = Math.min(prev[1], rect[1]);
+                prev[3] = Math.max(prev[3], rect[3]);
+            } else {
+                mergedBands.push([...rect]);
+            }
+        }
+        const wideBands = mergedBands.filter(([l, , r]) => (r - l) >= 120 && (r - l) <= VECTOR_TABLE_LIMITS.maxTableSpan);
+        const groups = [];
+        for (const band of wideBands) {
+            const match = groups.find(g => Math.abs(g[0][0] - band[0]) <= 10 && Math.abs(g[0][2] - band[2]) <= 10);
+            if (match) match.push(band);
+            else groups.push([band]);
+        }
+        for (const group of groups) {
+            if (group.length < 4) continue;
+            for (const [l, t, r, b] of group) {
+                rawH.push({ coord: t, start: l, end: r });
+                rawH.push({ coord: b, start: l, end: r });
+                if (exceedsRawBudget()) return { hLines: [], vLines: [], truncated: true };
+            }
+        }
     }
     const filledRects = cellRects.filter(r => !r[4] && (r[2] - r[0]) < 450 && (r[3] - r[1]) < 120);
     if (filledRects.length >= 6) {
@@ -771,6 +804,28 @@ function bandLooksLikeNumericData(bandItems, colForX, medH) {
     return numCols.size >= 2;
 }
 
+function bandIsSectionSubheader(bandItems, medH) {
+    const vRows = groupVisualRows(bandItems, medH);
+    if (vRows.length !== 1) return false;
+    const chunks = buildTextChunks(vRows[0], medH, 0.72);
+    if (chunks.length !== 1) return false;
+    const text = formatCellText(chunks[0].items, medH);
+    return Boolean(text) && text.length <= 64 && text.endsWith(':') && !isNumericCell(text);
+}
+
+function isTrailingFootnoteRow(vr, colForX, medH) {
+    const chunks = buildTextChunks(vr, medH, 0.72);
+    if (!chunks.length) return false;
+    const firstText = formatCellText(chunks[0].items, medH);
+    if (!/^(?:Refer to|See accompanying|Note[s]?\b|\*)/i.test(firstText)) return false;
+    const numCols = new Set();
+    for (const ch of chunks) {
+        const t = formatCellText(ch.items, medH);
+        if (t && isNumericCell(t)) numCols.add(colForX((ch.x + ch.right) / 2));
+    }
+    return numCols.size < 2;
+}
+
 function collectDetachedHeaderRows(items, alreadyConsumed, left, right, tableTop, colStops, medH) {
     const lookback = Math.min(48, Math.max(24, medH * 5.5));
     const candidates = items.filter(it => {
@@ -975,7 +1030,9 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, r
         const logicalRows = [];
         let headerRowCount = 0;
         let exceededRows = false;
-        const detachedHeaders = bandLooksLikeNumericData(bands[0].items, colForX, medH)
+        const startsWithData = bandLooksLikeNumericData(bands[0].items, colForX, medH)
+            || (bandIsSectionSubheader(bands[0].items, medH) && bands.length >= 2 && bandLooksLikeNumericData(bands[1].items, colForX, medH));
+        const detachedHeaders = startsWithData
             ? collectDetachedHeaderRows(items, alreadyConsumed, left, right, tableTop, colStops, medH)
             : [];
         if (detachedHeaders.length) {
@@ -988,7 +1045,11 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, r
         for (let bi = 0; bi < bands.length; bi += 1) {
             const band = bands[bi];
             const isHeader = detachedHeaders.length === 0 && bands.length >= 2 && bi === 0;
-            const vRows = groupVisualRows(band.items, medH);
+            const rawVRows = groupVisualRows(band.items, medH);
+            const vRows = bi === bands.length - 1 && !isHeader
+                ? rawVRows.filter((vr, idx) => idx < rawVRows.length - 1 || !isTrailingFootnoteRow(vr, colForX, medH))
+                : rawVRows;
+            if (!vRows.length) continue;
 
             if (isHeader) {
                 const row0Chunks = vRows.length >= 2 ? buildTextChunks(vRows[0], medH, 0.72) : [];

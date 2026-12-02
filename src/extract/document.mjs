@@ -385,6 +385,7 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
     const extractionStartMs = Date.now();
     const keyPages = new Map();
     const reusablePages = new Map();
+    const ocrCandidatePages = new Set();
     let reusableBytes = Math.min(8 * 1024 * 1024, Math.floor((options.maxDecompressedBytes ?? 512 * 1024 * 1024) / 16));
     let timedOut = false;
     let nextPage = null;
@@ -401,6 +402,12 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
         for (const pageData of chunkPageData) {
             if (pageData.error) {
                 continue;
+            }
+            if (pageData.textEncoding?.corrupted) {
+                ocrCandidatePages.add(pageData.pageNum);
+            } else {
+                const textLen = pageData.rawItems.reduce((sum, item) => sum + item.str.trim().length, 0);
+                if (textLen < 20) ocrCandidatePages.add(pageData.pageNum);
             }
             collectHFKeyPages(pageData.rawItems, pageData.pageHeight, pageData.pageNum, keyPages);
             // Bound retained text data while reusing the first pass's PDF.js results.
@@ -445,6 +452,9 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
             threads: options.ocrThreads ?? 2,
         })
         : null;
+    const isUnscopedAuto = (!requestedPages || requestedPages.length === 0) && (options.ocrPolicy || 'auto') === 'auto';
+    const shouldDeferAutoOcr = isUnscopedAuto && ocrCandidatePages.size > 8;
+    const eagerOcrPages = new Set(shouldDeferAutoOcr && !docOutline?.length ? [...ocrCandidatePages].slice(0, 3) : []);
     const processUntil = timedOut && nextPage != null ? pageNums.indexOf(nextPage) : pageNums.length;
     try {
         for (let idx = 0; idx < processUntil; idx += PAGE_PROCESS_CHUNK_SIZE) {
@@ -488,7 +498,8 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
                     return buildLoadErrorResult(pageData.pageNum, pageData.error);
                 }
                 try {
-                    return await processOnePage(pageData, hfPositions, maxImageDim, pageOptions);
+                    const deferOcr = shouldDeferAutoOcr && !eagerOcrPages.has(pageData.pageNum);
+                    return await processOnePage(pageData, hfPositions, maxImageDim, deferOcr ? { ...pageOptions, deferOcr: true } : pageOptions);
                 } catch (err) {
                     return buildPageErrorResult(pageData, err);
                 }

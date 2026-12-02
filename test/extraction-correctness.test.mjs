@@ -5,10 +5,14 @@ import test from 'node:test';
 import { loadConfig } from '../src/config/runtime.mjs';
 import { extractPageContent } from '../src/extract/document.mjs';
 import { anchorLinkAnnotations } from '../src/extract/links.mjs';
+import { processOnePage } from '../src/extract/page-processor.mjs';
+import { buildPageProfile, decidePageRouting, hasUnmappedFontEncoding } from '../src/extract/router.mjs';
 import { detectTables } from '../src/extract/tables.mjs';
 import { buildTextBlocks } from '../src/extract/text.mjs';
 import { extractVectorTables, VECTOR_TABLE_LIMITS } from '../src/extract/vector-table.mjs';
+import { mergeCanonicalModels } from '../src/model/canonical.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
+import { buildTableContext, findMatchingTableRowIndexes } from '../src/runtime/table-context.mjs';
 import { FigureElementSchema, LinkElementSchema, ParserErrorCodeSchema } from '../src/server/schemas.mjs';
 import { buildBandedTablePdf, buildCjkPdf, buildRightAlignedTablePdf, buildSyntheticPdf, buildVectorChartPdf } from './fixtures/generate-fixtures.mjs';
 import { temporaryConfig } from './helpers.mjs';
@@ -725,4 +729,169 @@ test('segmented zebra-shaded multi-year financial tables stay unified with detac
         ]);
         assertSeparateTables({ vectors: a5Vectors, items: a5Items, page: a5, leftEnd: 180, rightStart: 192 });
     }
+});
+
+test('unmapped font encodings route away from garbled native text to OCR or explicit visual fallback', async () => {
+    const viewport = { width: 612, height: 792, rotation: 0, scale: 1 };
+    const garbledItems = [
+        { str: 'kQQtPRR', x: 50, yTop: 100, w: 40, h: 10, bbox: { x: 50, y: 100, width: 40, height: 10 } },
+        { str: 'XZWqrst', x: 150, yTop: 100, w: 40, h: 10, bbox: { x: 150, y: 100, width: 40, height: 10 } },
+        { str: 'mNpQrSt', x: 250, yTop: 100, w: 40, h: 10, bbox: { x: 250, y: 100, width: 40, height: 10 } },
+        { str: 'aBcDeFg', x: 350, yTop: 100, w: 40, h: 10, bbox: { x: 350, y: 100, width: 40, height: 10 } },
+    ];
+    const cleanItems = [
+        { str: 'Consolidated Statements of Operations Net income $11,588 million', x: 50, yTop: 100, w: 300, h: 10, bbox: { x: 50, y: 100, width: 300, height: 10 } },
+    ];
+    const replacementItems = [
+        { str: '\uFFFD'.repeat(30), x: 50, yTop: 100, w: 120, h: 10, bbox: { x: 50, y: 100, width: 120, height: 10 } },
+    ];
+
+    assert.equal(hasUnmappedFontEncoding(cleanItems, { nonWhitespaceChars: 55, unmappedChars: 0, unmappedRatio: 0, corrupted: false }), false);
+    assert.equal(hasUnmappedFontEncoding(replacementItems, null), true);
+    assert.equal(hasUnmappedFontEncoding(garbledItems, { nonWhitespaceChars: 28, unmappedChars: 28, unmappedRatio: 1, corrupted: true }), true);
+
+    const profile = buildPageProfile(47, garbledItems, [], new Map(), viewport, [], 0, null, {
+        nonWhitespaceChars: 28, unmappedChars: 28, unmappedRatio: 1, corrupted: true,
+    });
+    assert.equal(profile.unmappedTextEncoding, true);
+    const routing = decidePageRouting(profile);
+    assert.deepEqual(routing, {
+        extractionMode: 'ocr',
+        routingMode: 'page_ocr',
+        contentClass: 'scan_like',
+        filteredReason: null,
+    });
+
+    const mockPdfjsPage = {
+        getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
+        getAnnotations: async () => [],
+        getStructTree: async () => null,
+        cleanup: () => {},
+    };
+    const fallbackResult = await processOnePage({
+        pageNum: 47,
+        pdfjsPage: mockPdfjsPage,
+        viewport,
+        pageHeight: viewport.height,
+        rawItems: garbledItems,
+        mcidMap: new Map(),
+        resolveDestination: async () => null,
+        textEncoding: { nonWhitespaceChars: 28, unmappedChars: 28, unmappedRatio: 1, corrupted: true },
+    }, new Set(), 1200, { allowOcr: false, allowVisualFallback: false, ocrPolicy: 'off' });
+
+    assert.equal(fallbackResult.extractionMode, 'visual_fallback');
+    assert.doesNotMatch(fallbackResult.text, /kQQtPRR/);
+    assert.match(fallbackResult.text, /pdf_render_page/);
+    assert.equal(fallbackResult.rawTables.length, 0);
+    assert.match(fallbackResult.fallbackReason, /unmapped or corrupted font encoding/i);
+    assert.ok(fallbackResult.warnings.some(w => w.code === 'unmapped_font_encoding'));
+
+    // Deferred OCR mode on large documents discards garbled text and emits both warnings
+    const deferredResult = await processOnePage({
+        pageNum: 47,
+        pdfjsPage: mockPdfjsPage,
+        viewport,
+        pageHeight: viewport.height,
+        rawItems: garbledItems,
+        mcidMap: new Map(),
+        resolveDestination: async () => null,
+        textEncoding: { nonWhitespaceChars: 28, unmappedChars: 28, unmappedRatio: 1, corrupted: true },
+    }, new Set(), 1200, { allowOcr: true, allowVisualFallback: false, ocrPolicy: 'auto', deferOcr: true });
+    assert.equal(deferredResult.extractionMode, 'visual_fallback');
+    assert.equal(deferredResult.ocrAttempted, false);
+    assert.doesNotMatch(deferredResult.text, /kQQtPRR/);
+    assert.ok(deferredResult.warnings.some(w => w.code === 'unmapped_font_encoding'));
+    assert.ok(deferredResult.warnings.some(w => w.code === 'ocr_deferred_large_document'));
+
+    // Negative control: intentionally mapped Private Use Area (U+E001..U+E01A) via explicit /ToUnicode must stay native
+    const puaCmap = [
+        '/CIDInit /ProcSet findresource begin',
+        '12 dict begin',
+        'begincmap',
+        '/CIDSystemInfo << /Registry (Custom) /Ordering (PUA) /Supplement 0 >> def',
+        '/CMapName /CustomPUA def',
+        '/CMapType 2 def',
+        '1 begincodespacerange <21> <3A> endcodespacerange',
+        '1 beginbfrange <21> <3A> <E001> endbfrange',
+        'endcmap',
+        'CMapName currentdict /CMap defineresource pop',
+        'end end',
+    ].join('\n');
+    const puaStream = 'BT /F1 12 Tf 50 700 Td (!"#$%&()*+,-./0123456789:) Tj ET';
+    const puaObjs = [
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >> endobj',
+        '4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 5 0 R >> endobj',
+        `5 0 obj << /Length ${puaCmap.length} >> stream\n${puaCmap}\nendstream endobj`,
+        `6 0 obj << /Length ${puaStream.length} >> stream\n${puaStream}\nendstream endobj`,
+    ];
+    let puaPdf = '%PDF-1.4\n';
+    const offsets = [0];
+    for (const obj of puaObjs) { offsets.push(puaPdf.length); puaPdf += `${obj}\n`; }
+    const xrefPos = puaPdf.length;
+    puaPdf += `xref\n0 ${puaObjs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= puaObjs.length; i += 1) puaPdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    puaPdf += `trailer << /Size ${puaObjs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+    const puaExtracted = await extractPageContent(Buffer.from(puaPdf, 'latin1'), undefined, 1200, { ocrPolicy: 'off' });
+    assert.equal(puaExtracted.pages[0].extractionMode, 'native');
+    assert.ok(!puaExtracted.pages[0].warnings.some(w => w.code === 'unmapped_font_encoding'));
+    assert.ok(puaExtracted.pages[0].text.includes('\uE001\uE002\uE003'));
+
+    // Atomic page replacement in mergeCanonicalModels purges stale deferred elements, assets, and warnings
+    const baseModel = {
+        documentId: 'doc_a', extractionFingerprint: 'fp_a', metadata: {}, outline: [], totalPages: 2, processedPages: 2, partial: null,
+        pages: [{ number: 1, warnings: [] }, { number: 2, warnings: [{ code: 'ocr_deferred_large_document', page: 2 }] }],
+        elements: [
+            { id: 'block:1:1', page: 1, readingOrder: 0 },
+            { id: 'figure:2:1', page: 2, readingOrder: 0 },
+        ],
+        assets: [{ id: 'asset:2:figure:1', deferredRender: { page: 2 } }],
+        warnings: [{ code: 'ocr_deferred_large_document', page: 2 }],
+    };
+    const recoveredModel = {
+        documentId: 'doc_a', extractionFingerprint: 'fp_a', metadata: {}, outline: [], totalPages: 2, processedPages: 1, partial: null,
+        pages: [{ number: 2, warnings: [{ code: 'unmapped_font_encoding', page: 2 }] }],
+        elements: [{ id: 'block:2:1', page: 2, readingOrder: 0 }],
+        assets: [],
+        warnings: [{ code: 'unmapped_font_encoding', page: 2 }],
+    };
+    const merged = mergeCanonicalModels(baseModel, recoveredModel);
+    assert.deepEqual(merged.elements.map(e => e.id), ['block:1:1', 'block:2:1']);
+    assert.equal(merged.assets.length, 0);
+    assert.ok(!merged.warnings.some(w => w.code === 'ocr_deferred_large_document'));
+    assert.ok(merged.warnings.some(w => w.code === 'unmapped_font_encoding' && w.page === 2));
+});
+
+test('document-supported tableContext attaches verbatim title, units, headers, matched rows, and union sourceBbox', () => {
+    const table = {
+        id: 'table:56:1',
+        type: 'table',
+        page: 56,
+        bbox: { x: 33, y: 137, width: 528, height: 300 },
+        headerRows: 1,
+        rows: [
+            ['Year Ended June 30,', '', '2024', '', '2023'],
+            ['Revenue', '$', '245,122', '$', '211,915'],
+            ['Net income', '$', '88,136', '$', '72,361'],
+        ],
+    };
+    const pageElements = [
+        { id: 'block:56:3', type: 'block', page: 56, bbox: { x: 254, y: 99, width: 86, height: 10 }, text: 'INCOME STATEMENTS' },
+        { id: 'block:56:4', type: 'block', page: 56, bbox: { x: 33, y: 120, width: 115, height: 8 }, text: '(In millions, except per share amounts)' },
+        table,
+    ];
+    const matched = findMatchingTableRowIndexes(table, ['net', 'income'], true);
+    assert.deepEqual(matched, [2]);
+    const ctx = buildTableContext(table, pageElements, matched);
+    assert.equal(ctx.title, 'INCOME STATEMENTS');
+    assert.equal(ctx.units, '(In millions, except per share amounts)');
+    assert.deepEqual(ctx.headers, [['Year Ended June 30,', '', '2024', '', '2023']]);
+    assert.deepEqual(ctx.matchedRows, [{ rowNumber: 3, cells: ['Net income', '$', '88,136', '$', '72,361'] }]);
+    assert.deepEqual(ctx.contextElementIds, ['block:56:4', 'block:56:3']);
+    assert.equal(ctx.sourceBbox.y, 99);
+
+    // Negative control: plain headerless table with no title/units returns null
+    const plainTable = { id: 'table:1:1', type: 'table', page: 1, bbox: { x: 40, y: 300, width: 200, height: 60 }, headerRows: 0, rows: [['A', '1']] };
+    assert.equal(buildTableContext(plainTable, [plainTable]), null);
 });

@@ -278,9 +278,18 @@ const CacheStatusSchema = z.object({
     processLocal: z.boolean(), activeLeases: z.number().int().nonnegative().optional(),
 });
 const BudgetResultSchema = z.object({ configured: z.record(z.string(), z.number()), usage: z.record(z.string(), z.number()), estimators: z.record(z.string(), z.string()) });
+const TableContextSchema = z.object({
+    title: z.string().nullable(),
+    units: z.string().nullable(),
+    headers: z.array(z.array(z.string())),
+    matchedRows: z.array(z.object({ rowNumber: z.number().int().positive(), cells: z.array(z.string()) })).optional(),
+    contextElementIds: z.array(z.string()),
+    sourceBbox: NullableBoundingBoxSchema,
+});
 const SearchResultSchema = z.object({
     id: z.string(), page: z.number().int().positive(), type: z.string(), readingOrder: z.number().int(), score: z.number(),
     matchedTerms: z.array(z.string()), snippet: z.string(), citation: CitationSchema, citations: z.array(CitationSchema).optional(), contributingElementIds: z.array(z.string()).optional(),
+    tableContext: TableContextSchema.optional(),
 });
 const RenderAssetSchema = z.object({
     id: z.string(), kind: z.string(), documentId: DocumentIdSchema, extractionFingerprint: ExtractionFingerprintSchema,
@@ -356,7 +365,7 @@ const TableSelectionResultSchema = z.object({
     rowStart: z.number().int().positive(), rowEnd: z.number().int().positive(), columnStart: z.number().int().positive(), columnEnd: z.number().int().positive(),
     contextRows: z.array(z.number().int().positive()), partial: z.boolean(), totalRows: z.number().int().nonnegative(), totalColumns: z.number().int().nonnegative(),
 });
-const ElementDataSchema = z.object({ element: ElementSchema, tableSelection: TableSelectionResultSchema.nullable() });
+const ElementDataSchema = z.object({ element: ElementSchema, tableSelection: TableSelectionResultSchema.nullable(), tableContext: TableContextSchema.nullable().optional() });
 const CloseDataSchema = z.object({
     closed: z.boolean(), sourceId: SourceIdSchema, remainingHandles: z.number().int().nonnegative(), cacheDeleted: z.boolean(), deletionVerified: z.boolean(),
 });

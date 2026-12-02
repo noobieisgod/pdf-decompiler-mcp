@@ -33,8 +33,21 @@ function getImageCoverage(placements, viewport) {
     return Math.min(1, covered / pageArea);
 }
 
-export function buildPageProfile(pageNum, bodyItems, textBlocks, imagePlacements, viewport, annotations, strippedByBoilerplate, operatorSignals = null) {
+export function hasUnmappedFontEncoding(bodyItems, textEncoding = null) {
+    if (textEncoding?.corrupted) {
+        return true;
+    }
+    const compact = (bodyItems ?? []).map(item => item.str).join('').replace(/\s+/gu, '');
+    if (compact.length < 20) {
+        return false;
+    }
+    const unmappedChars = (compact.match(/[\u0000-\u0008\u000E-\u001F\u007F\uFFFD]/gu) || []).length;
+    return (unmappedChars / compact.length) >= 0.25;
+}
+
+export function buildPageProfile(pageNum, bodyItems, textBlocks, imagePlacements, viewport, annotations, strippedByBoilerplate, operatorSignals = null, textEncoding = null) {
     const joined = bodyItems.map(item => item.str).join(' ').trim();
+    const unmappedTextEncoding = hasUnmappedFontEncoding(bodyItems, textEncoding);
     const wordCount = joined ? joined.split(/\s+/).length : 0;
     const textChars = joined.length;
     const imageCoverage = operatorSignals?.rasterCoverage?.value ?? getImageCoverage(imagePlacements, viewport);
@@ -64,7 +77,10 @@ export function buildPageProfile(pageNum, bodyItems, textBlocks, imagePlacements
         largestImageCoverage,
         tableLikelihood,
         dominantRole,
-        contentClassHint: wordCount === 0 && (hasKnownVector || hasUncertainVector)
+        unmappedTextEncoding,
+        contentClassHint: unmappedTextEncoding
+            ? 'scan_like'
+            : wordCount === 0 && (hasKnownVector || hasUncertainVector)
             ? 'visual'
             : dominantRole === 'list'
             ? 'structured_text'
@@ -106,6 +122,14 @@ export function decidePageRouting(profile) {
             routingMode: 'filtered',
             contentClass: 'blank',
             filteredReason: 'Blank page',
+        };
+    }
+    if (profile.unmappedTextEncoding) {
+        return {
+            extractionMode: 'ocr',
+            routingMode: 'page_ocr',
+            contentClass: 'scan_like',
+            filteredReason: null,
         };
     }
     if (pageLooksTableHeavy(profile)) {

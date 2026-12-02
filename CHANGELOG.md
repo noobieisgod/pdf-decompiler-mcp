@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Detect unmapped or corrupted native font encodings (`U+FFFD` / control-character glyphs) via MuPDF without false-triggering on intentionally mapped Private Use Area (`U+E000`–`U+F8FF`) text (`EXTRACTION_REVISION = 39`).
+- Separate fast trustworthy native/outline indexing from expensive OCR on large multi-page documents (`ocr_deferred_large_document`), support atomic on-demand page OCR recovery via scoped `pdf_open`, and report `search_text_coverage_incomplete` whenever unprocessed or uncertain pages remain in scope.
+- Merge horizontally contiguous shaded row bands in vector table extraction (preserving detached period headers and excluding trailing footnotes) and attach optional verbatim `tableContext` (`title`, `units`, `headers`, `matchedRows`, `sourceBbox`) on `pdf_search` and `pdf_get_element` table results.
+
 ## 3.3.0 (release candidate)
 
 - Index source spans during text layout to avoid repeated scans on dense pages.
