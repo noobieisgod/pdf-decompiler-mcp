@@ -4,7 +4,7 @@
     "private": true,
     "type": "module",
     "description": "Local-first MCP server for bounded, cited PDF decomposition and retrieval",
-    "license": "AGPL-3.0-only",
+    "license": "Apache-2.0",
     "author": "Eric Lee (noobieisgod)",
     "repository": {
         "type": "git",
@@ -74,8 +74,8 @@
         "audit": "npm audit --audit-level=high"
     },
     "dependencies": {
+        "@hyzyla/pdfium": "^3.0.0",
         "@modelcontextprotocol/server": "2.4.0",
-        "mupdf": "1.27.0",
         "pdfjs-dist": "5.5.207",
         "zod": "4.6.7"
     },
@@ -84,7 +84,8 @@
         "@modelcontextprotocol/client": "2.4.0"
     },
     "optionalDependencies": {
-        "@napi-rs/canvas": "0.1.97"
+        "@napi-rs/canvas": "0.1.97",
+        "onnxruntime-node": "^1.31.1"
     },
     "peerDependencies": {
         "@huggingface/transformers": "4.2.0"

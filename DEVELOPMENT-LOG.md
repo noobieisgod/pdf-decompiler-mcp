@@ -352,3 +352,22 @@ Chronological record of substantive autonomous engineering sessions across agent
   - `npm test`: `149` passed, `0` failed, `16` skipped.
   - Live TypeSafe AI Jev benchmark (`PDF_DECOMPILER_TEST_JEV=1 node --test test/verify-jev-live.test.mjs`): `12/12` passed (`100%` precision/recall across 4 positive controls + 8 negative traps: wrong year, wrong unit billions/thousands, wrong scope segment vs consolidated, accounting-negative sign flip, miscomputed ratio, swapped entity, unsupported extrapolation; `5/8` negative controls short-circuited in Stage 1 in `0–1 ms` / `0` tokens; `7` Stage 2 calls via `jev-1.14.0` in `153–209 ms` each, `4,160` total tokens).
 - **Next action:** Execute Phase 4 — pure-Node `onnxruntime-node` PP-OCR + Apache-2.0 PDFium WASM / PDF.js vector backend migration gated on frozen 90-PDF native olmOCR held-out parity (`>= rev 39`).
+
+---
+
+## 2026-12-03 — Phase 4: Zero-Python Pure-Node ONNX PP-OCR & Apache-2.0 PDFium Migration (`rev 41`)
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon)
+- **Starting commit:** `473a519` (Phase 3)
+- **Objective:** Replace AGPL `mupdf` with permissive Apache-2.0/MIT PDFium WASM (`@hyzyla/pdfium`) + PDF.js v5 DrawOPS CTM vector path extraction gated on frozen 90-PDF native olmOCR held-out parity (`>= rev 39`), add zero-Python pure-Node `onnxruntime-node` PP-OCR (`ocrEngine: 'onnx'`), and relicense the repository cleanly to **`Apache-2.0`**.
+- **Key files added/changed/removed:**
+  - Added: `src/backend/pdfium-runtime.mjs`, `src/backend/pdfjs-vectors.mjs`, `src/extract/ocr-models.mjs`, `src/extract/ppocr-worker.mjs`, `src/extract/ocr-onnx-node.mjs`, `test/ocr-onnx-node.test.mjs`.
+  - Removed: `src/backend/mupdf-runtime.mjs`, `src/backend/mupdf-page-data.mjs`, npm dependency `mupdf`.
+  - Updated: `src/backend/hybrid-document-backend.mjs`, `src/runtime/render-worker.mjs`, `src/model/canonical.mjs` (`EXTRACTION_REVISION = 41`, `backend: 'hybrid-pdfium-pdfjs'`), `src/config/runtime.mjs`, `src/extract/document.mjs`, `src/extract/page-processor.mjs`, `LICENSE` (Apache-2.0), `NOTICE`, `THIRD_PARTY_NOTICES.md`, `package.json`, `manifest.json`, `scripts/check-licenses.mjs`, `scripts/check-repository.mjs`, `scripts/verify-packages.mjs`, `test/evaluation.test.mjs`, `test/ocr-integration.test.mjs`.
+- **Verified results:**
+  - **90-PDF blind held-out olmOCR parity gate (`artifacts/layout-eval-v1/prod-v41-pdfium-heldout` vs `prod-v36-heldout`, 421 checks):** `headers_footers` `31.2%` (`20/64`), `long_tiny_text` `51.2% -> 52.0%` (`66/127`, `+0.8 pp`), `multi_column` `57.1% -> 62.7%` (`79/126`, `+5.6 pp`), `tables` `54.8% -> 56.7%` (`59/104`, `+1.9 pp`), **overall micro `50.8% -> 53.2%` (`224/421`, `+2.4 pp`), macro `48.6% -> 50.7%` (`+2.1 pp`)**.
+  - **Live Tesseract OCR (`PDF_DECOMPILER_TEST_OCR=1 npm run test:ocr`):** `22/22` passed (`19.75 s`).
+  - **Live pure-Node ONNX PP-OCR (`PDF_DECOMPILER_TEST_ONNX_OCR=1 node --test test/ocr-onnx-node.test.mjs`):** `2/2` passed in `387 ms` (PP-OCRv6 Small ONNX weights, zero Python).
+  - **License check (`npm run license:check`):** `89` packages checked, **0** copyleft-only dependencies (`Apache-2.0`, `MIT`, `BSD`, `ISC`).
+  - **Local real-world PDFs (`npm run test:local-pdfs`):** `Heavy Test One.pdf` 94pp `7.38 s`, `Medium Test One.pdf` 16pp `1.14 s`, `Medium Test Two.pdf` 30pp `2.31 s`.
+- **Next action:** Execute Phase 5 — unified CLI (`src/cli/index.mjs`), Agent Skill (`skills/pdf-decompiler/SKILL.md`), cross-platform CI, `pdf-decompiler@4.0.0` package/README/CHANGELOG/MIGRATION, full release gates, npm publish + GitHub Release `v4.0.0`.

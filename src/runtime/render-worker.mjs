@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import readline from 'node:readline';
 import { JPEG_OUTPUT_QUALITY } from '../config/constants.mjs';
 import { scaleCanvas } from '../pdf/canvas.mjs';
-import { openMupdfDocument, renderMupdfPageToCanvas } from '../backend/mupdf-runtime.mjs';
+import { openPdfiumDocument, renderPdfiumPageToCanvas } from '../backend/pdfium-runtime.mjs';
 import { readPdfFromStdin } from './worker-input.mjs';
 
 async function atomicWriteJson(outputPath, payload) {
@@ -12,16 +12,7 @@ async function atomicWriteJson(outputPath, payload) {
 }
 
 async function renderWithDocument(document, options) {
-    const page = document.loadPage(options.page - 1);
-    let baseWidth = 612;
-    let baseHeight = 792;
-    try {
-        const [x0, y0, x1, y1] = page.getBounds();
-        baseWidth = Math.max(1, x1 - x0);
-        baseHeight = Math.max(1, y1 - y0);
-    } finally {
-        page.destroy();
-    }
+    const { width: baseWidth, height: baseHeight } = document.getPageSize(options.page);
     const maxDimension = Math.max(64, Math.min(options.maxDimension || 1200, 4096));
     let canvas;
     if (options.bbox) {
@@ -31,14 +22,14 @@ async function renderWithDocument(document, options) {
         const height = Math.max(1, Math.min(baseHeight - y, Number(options.bbox.height || baseHeight)));
         const clipDim = Math.max(width, height, 1);
         const targetScale = clipDim > maxDimension ? maxDimension / clipDim : 1;
-        canvas = renderMupdfPageToCanvas(
+        canvas = await renderPdfiumPageToCanvas(
             document,
             options.page,
             { width: baseWidth * targetScale, height: baseHeight * targetScale },
             { x, y, width, height },
         );
     } else {
-        canvas = renderMupdfPageToCanvas(document, options.page);
+        canvas = await renderPdfiumPageToCanvas(document, options.page);
     }
     canvas = scaleCanvas(canvas, maxDimension);
     const format = options.format === 'jpeg' ? 'jpeg' : 'png';
@@ -75,7 +66,7 @@ if (args[0] === '--pool') {
             if (cachedKey !== key || !cachedDoc) {
                 closeCached();
                 const bytes = await fs.readFile(req.pdfPath);
-                cachedDoc = openMupdfDocument(bytes);
+                cachedDoc = await openPdfiumDocument(bytes);
                 cachedKey = key;
             }
             const result = await renderWithDocument(cachedDoc, req);
@@ -111,7 +102,7 @@ if (args[0] === '--pool') {
     try {
         const options = JSON.parse(optionsJson);
         const bytes = options.pdfPath ? await fs.readFile(options.pdfPath) : readPdfFromStdin(options.inputBytes);
-        const document = openMupdfDocument(bytes);
+        const document = await openPdfiumDocument(bytes);
         try {
             const result = await renderWithDocument(document, options);
             finalized = true;

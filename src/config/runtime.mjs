@@ -55,7 +55,7 @@ export function loadConfig(overrides = {}) {
     const ocrPolicy = overrides.ocrPolicy || env.PDF_DECOMPILER_OCR_POLICY || 'auto';
     if (!['auto', 'off', 'required'].includes(ocrPolicy)) throw new Error('ocrPolicy must be auto, off, or required');
     const ocrEngine = overrides.ocrEngine || env.PDF_DECOMPILER_OCR_ENGINE || 'tesseract';
-    if (!['tesseract', 'rapidocr'].includes(ocrEngine)) throw new Error('ocrEngine must be tesseract or rapidocr');
+    if (!['tesseract', 'rapidocr', 'onnx'].includes(ocrEngine)) throw new Error('ocrEngine must be tesseract, rapidocr, or onnx');
     const rapidocrPython = overrides.rapidocrPython !== undefined ? overrides.rapidocrPython : (env.PDF_DECOMPILER_RAPIDOCR_PYTHON || null);
     if (rapidocrPython !== null && (typeof rapidocrPython !== 'string' || !rapidocrPython.trim())) {
         throw new Error('rapidocrPython must be a non-empty executable path when provided.');

@@ -15,6 +15,7 @@ import { openDocumentBackend } from '../backend/document-backend.mjs';
 import { collectHFKeyPages, collectHFSamples } from './headers-footers.mjs';
 import { hashMatchScore } from './images.mjs';
 import { createRapidOcrSession } from './ocr-rapidocr.mjs';
+import { createOnnxOcrSession } from './ocr-onnx-node.mjs';
 import { buildPageErrorResult, processOnePage } from './page-processor.mjs';
 
 function ratioDelta(a, b) {
@@ -451,7 +452,9 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
             pythonExecutable: options.rapidocrPython ?? null,
             threads: options.ocrThreads ?? 2,
         })
-        : null;
+        : options.ocrPolicy !== 'off' && ocrEngine === 'onnx'
+            ? await createOnnxOcrSession({ threads: options.ocrThreads ?? 2 }).catch(() => null)
+            : null;
     const isUnscopedAuto = (!requestedPages || requestedPages.length === 0) && (options.ocrPolicy || 'auto') === 'auto';
     const shouldDeferAutoOcr = isUnscopedAuto && ocrCandidatePages.size > 8;
     const eagerOcrPages = new Set(shouldDeferAutoOcr && !docOutline?.length ? [...ocrCandidatePages].slice(0, 3) : []);

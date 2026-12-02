@@ -33,8 +33,8 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
         ocrLanguages = 'eng',
         deferOcr = false,
     } = options;
-    const useRapidOcr = ocrEngine === 'rapidocr';
-    const rapidOcrAvailable = () => Boolean(rapidOcrSession) && (skipRapidOcrProbe || detectRapidOcr(rapidocrPython));
+    const useRapidOcr = ocrEngine === 'rapidocr' || (ocrEngine === 'onnx' && Boolean(rapidOcrSession));
+    const rapidOcrAvailable = () => Boolean(rapidOcrSession) && (ocrEngine === 'onnx' || skipRapidOcrProbe || detectRapidOcr(rapidocrPython));
     const bodyItems = hfPositions.size > 0
         ? rawItems.filter(item => {
             const sig = hfSignature(item, pageHeight);

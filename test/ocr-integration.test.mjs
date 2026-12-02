@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { GlobalFonts } from '@napi-rs/canvas';
-import { openMupdfDocument, renderMupdfPageToCanvas } from '../src/backend/mupdf-runtime.mjs';
+import { openPdfiumDocument, renderPdfiumPageToCanvas } from '../src/backend/pdfium-runtime.mjs';
+import { openPdfjsDocumentBackend } from '../src/backend/pdfjs-backend.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
 import { loadConfig } from '../src/config/runtime.mjs';
 import { joinOcrWords, missingTesseractLanguages, ocrTextLooksGood, retrySparseCjk, runTesseractOcr } from '../src/extract/ocr.mjs';
@@ -15,7 +16,8 @@ import { temporaryConfig } from './helpers.mjs';
 
 async function openAnnualReport(t) {
     try {
-        return openMupdfDocument(await fs.readFile(new URL('../evaluation/pdfs/Heavy Test One.pdf', import.meta.url)));
+        const bytes = await fs.readFile(new URL('../evaluation/pdfs/Heavy Test One.pdf', import.meta.url));
+        return { doc: await openPdfiumDocument(bytes), bytes };
     } catch (error) {
         if (error.code !== 'ENOENT') throw error;
         t.skip('Local annual report unavailable');
@@ -105,14 +107,14 @@ test('OCR recovers sideways and upside-down scans with citations in original coo
     const source = path.join(root, 'rotated-scan.pdf');
     const bytes = buildRotatedScan();
     await fs.writeFile(source, bytes);
-    const document = openMupdfDocument(bytes);
+    const document = await openPdfiumDocument(bytes);
     t.after(() => document.destroy());
     const manager = await new DocumentManager(config).init();
     t.after(() => manager.close());
     const opened = await manager.open({ source });
     const { elements } = await manager.getPages({ ...opened, mode: 'text' });
     for (const page of [1, 2, 3]) {
-        const raster = renderMupdfPageToCanvas(document, page);
+        const raster = await renderPdfiumPageToCanvas(document, page);
         const blocks = elements.filter(element => element.textSource === 'ocr' && element.page === page);
         const text = blocks.map(block => block.text).join(' ');
         assert.match(text, /OCR SUCCESS TEXT/, `page ${page}`);
@@ -132,12 +134,12 @@ test('OCR recovers sideways and upside-down scans with citations in original coo
 
 test('full-page OCR reads scanned columns separately and cites their text', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = openMupdfDocument(await fs.readFile(new URL('./fixtures/generated/multi-column.pdf', import.meta.url)));
+    const document = await openPdfiumDocument(await fs.readFile(new URL('./fixtures/generated/multi-column.pdf', import.meta.url)));
     t.after(() => document.destroy());
     const manager = await new DocumentManager(config).init();
     t.after(() => manager.close());
     for (const height of [792, 1300]) {
-        const raster = renderMupdfPageToCanvas(document, 1, { width: height * 612 / 792, height });
+        const raster = await renderPdfiumPageToCanvas(document, 1, { width: height * 612 / 792, height });
         const source = path.join(root, `scanned-columns-${height}.pdf`);
         await fs.writeFile(source, buildRasterScan(raster));
         const opened = await manager.open({ source });
@@ -155,9 +157,9 @@ test('full-page OCR reads scanned columns separately and cites their text', { sk
 
 test('OCR straightens skewed scans and cites the text on the original page', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = openMupdfDocument(await fs.readFile(new URL('./fixtures/generated/scan-readable.pdf', import.meta.url)));
+    const document = await openPdfiumDocument(await fs.readFile(new URL('./fixtures/generated/scan-readable.pdf', import.meta.url)));
     t.after(() => document.destroy());
-    const original = renderMupdfPageToCanvas(document, 1, { width: 900, height: 1165 });
+    const original = await renderPdfiumPageToCanvas(document, 1, { width: 900, height: 1165 });
     const manager = await new DocumentManager(config).init();
     t.after(() => manager.close());
     for (const degrees of [-7, 7]) {
@@ -191,9 +193,9 @@ test('OCR straightens skewed scans and cites the text on the original page', { s
 
 test('OCR recovers ruled table cells and cites a matching cell on a scanned financial page', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = openMupdfDocument(await fs.readFile(new URL('./fixtures/generated/tables-bordered.pdf', import.meta.url)));
+    const document = await openPdfiumDocument(await fs.readFile(new URL('./fixtures/generated/tables-bordered.pdf', import.meta.url)));
     t.after(() => document.destroy());
-    const raster = renderMupdfPageToCanvas(document, 1, { width: Math.round(1600 * 612 / 792), height: 1600 });
+    const raster = await renderPdfiumPageToCanvas(document, 1, { width: Math.round(1600 * 612 / 792), height: 1600 });
     const source = path.join(root, 'scanned-financial-page.pdf');
     await fs.writeFile(source, buildRasterScan(raster, { width: 612, height: 792 }));
     const manager = await new DocumentManager(config).init();
@@ -214,9 +216,9 @@ test('OCR recovers ruled table cells and cites a matching cell on a scanned fina
 
 test('OCR retries small scanned pages at a higher resolution and keeps page coordinates', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = openMupdfDocument(await fs.readFile(new URL('./fixtures/generated/tables-bordered.pdf', import.meta.url)));
+    const document = await openPdfiumDocument(await fs.readFile(new URL('./fixtures/generated/tables-bordered.pdf', import.meta.url)));
     t.after(() => document.destroy());
-    const raster = renderMupdfPageToCanvas(document, 1, { width: 1836, height: 2376 });
+    const raster = await renderPdfiumPageToCanvas(document, 1, { width: 1836, height: 2376 });
     const source = path.join(root, 'small-scanned-financial-page.pdf');
     const height = 600;
     const width = height * 612 / 792;
@@ -232,16 +234,13 @@ test('OCR retries small scanned pages at a higher resolution and keeps page coor
 
 test('OCR retries a dense full-size scan at the default higher resolution', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = await openAnnualReport(t);
-    if (!document) return;
+    const report = await openAnnualReport(t);
+    if (!report) return;
+    const { doc: document } = report;
     t.after(() => document.destroy());
-    const page = document.loadPage(2);
-    const [x0, y0, x1, y1] = page.getBounds();
-    page.destroy();
-    const width = x1 - x0;
-    const height = y1 - y0;
+    const { width, height } = document.getPageSize(3);
     const scale = 2400 / Math.max(width, height);
-    const raster = renderMupdfPageToCanvas(document, 3, { width: width * scale, height: height * scale });
+    const raster = await renderPdfiumPageToCanvas(document, 3, { width: width * scale, height: height * scale });
     const source = path.join(root, 'dense-scanned-report.pdf');
     await fs.writeFile(source, buildRasterScan(raster, { width, height }));
     const manager = await new DocumentManager(config).init();
@@ -254,18 +253,21 @@ test('OCR retries a dense full-size scan at the default higher resolution', { sk
 
 test('OCR splits a scanned financial spread and cites the exact reported amounts', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = await openAnnualReport(t);
-    if (!document) return;
+    const report = await openAnnualReport(t);
+    if (!report) return;
+    const { doc: document, bytes } = report;
     t.after(() => document.destroy());
-    const page = document.loadPage(63);
-    const [x0, y0, x1, y1] = page.getBounds();
-    const native = page.toStructuredText();
-    const reference = JSON.parse(native.asJSON()).blocks.flatMap(block => block.lines || []);
-    native.destroy();
-    page.destroy();
-    const width = Math.round(x1 - x0);
-    const height = Math.round(y1 - y0);
-    const raster = renderMupdfPageToCanvas(document, 64, { width: Math.round(3000 * (x1 - x0) / (y1 - y0)), height: 3000 });
+    const pdfjs = await openPdfjsDocumentBackend(bytes);
+    t.after(() => pdfjs.destroy());
+    const pageData = await pdfjs.loadPageData(64);
+    const { width: rawWidth, height: rawHeight } = document.getPageSize(64);
+    const width = Math.round(rawWidth);
+    const height = Math.round(rawHeight);
+    const reference = pageData.rawItems.filter(item => item.bbox).map(item => ({
+        text: item.str,
+        bbox: { x: item.bbox.x, y: item.bbox.y, w: item.bbox.width, h: item.bbox.height },
+    }));
+    const raster = await renderPdfiumPageToCanvas(document, 64, { width: Math.round(3000 * rawWidth / rawHeight), height: 3000 });
     const source = path.join(root, 'financial-spread.pdf');
     await fs.writeFile(source, buildRasterScan(raster, { width, height }));
     const manager = await new DocumentManager(config).init();
@@ -294,9 +296,9 @@ test('OCR splits a scanned financial spread and cites the exact reported amounts
 
 test('OCR reads the left half of a synthetic raster spread before the right', { skip: process.env.PDF_DECOMPILER_TEST_OCR !== '1' }, async t => {
     const { root, config } = await temporaryConfig(t, { ocrPolicy: 'required' });
-    const document = openMupdfDocument(await fs.readFile(new URL('./fixtures/generated/multi-column.pdf', import.meta.url)));
+    const document = await openPdfiumDocument(await fs.readFile(new URL('./fixtures/generated/multi-column.pdf', import.meta.url)));
     t.after(() => document.destroy());
-    const slice = renderMupdfPageToCanvas(document, 1, { width: 1224, height: 1584 });
+    const slice = await renderPdfiumPageToCanvas(document, 1, { width: 1224, height: 1584 });
     const raster = createCanvas(slice.width * 2, slice.height);
     const ctx = fillCanvasWhite(raster);
     ctx.drawImage(slice, 0, 0);

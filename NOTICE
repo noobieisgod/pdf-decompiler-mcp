@@ -1,5 +1,15 @@
-PDF Decompiler MCP 3.1.1
+PDF Decompiler (pdf-decompiler)
+Copyright 2026 PDF Decompiler Contributors
 
-This distribution contains or depends on third-party software. See THIRD_PARTY_NOTICES.md and the generated SPDX SBOM for versions, licenses, native artifacts, and source locations.
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-The project license identifier is AGPL-3.0-only. MuPDF is AGPL-3.0-or-later. Distribution remains subject to the provenance and Corresponding Source gates in docs/PROVENANCE.md.
+This product includes software developed by third parties under permissive open-source licenses:
+- PDFium WASM via @hyzyla/pdfium (MIT / BSD-3-Clause PDFium)
+- Mozilla PDF.js via pdfjs-dist (Apache-2.0)
+- @napi-rs/canvas (MIT)
+- Model Context Protocol TypeScript SDK (@modelcontextprotocol/server) (MIT)
+- Zod (MIT)
+- Optional ONNX Runtime Node (onnxruntime-node) (MIT) and Apache-2.0 PP-OCR models
+- Optional Hugging Face Transformers (@huggingface/transformers) (Apache-2.0)
+
+See THIRD_PARTY_NOTICES.md for the full dependency inventory.

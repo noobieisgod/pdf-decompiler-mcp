@@ -1,62 +1,62 @@
 import { openPdfjsDocumentBackend } from './pdfjs-backend.mjs';
-import { getMupdfDocMetadata, getMupdfDocOutline, inspectMupdfPageTextEncoding, readMupdfTableEvidence, withMupdfPageVectors } from './mupdf-page-data.mjs';
-import { openMupdfDocument, renderMupdfPageToCanvas } from './mupdf-runtime.mjs';
+import { openPdfiumDocument, renderPdfiumPageToCanvas } from './pdfium-runtime.mjs';
+import { buildPdfjsVectorHelpers, extractPdfjsPageVectors, inspectPdfjsPageTextEncoding } from './pdfjs-vectors.mjs';
 
 export async function openHybridDocumentBackend(pdfBytes) {
     const pdfjsBackend = await openPdfjsDocumentBackend(pdfBytes);
-    let mupdfDoc = null;
-    const getMupdfDoc = () => {
-        if (!mupdfDoc) mupdfDoc = openMupdfDocument(pdfBytes);
-        return mupdfDoc;
+    let pdfiumDocPromise = null;
+    const getPdfiumDoc = () => {
+        if (!pdfiumDocPromise) pdfiumDocPromise = openPdfiumDocument(pdfBytes);
+        return pdfiumDocPromise;
     };
     return {
         name: 'hybrid',
         capabilities: {
             ...pdfjsBackend.capabilities,
-            metadataBackend: 'mupdf',
-            outlineBackend: 'mupdf',
-            pageRasterBackend: 'mupdf',
+            metadataBackend: 'pdfjs',
+            outlineBackend: 'pdfjs',
+            pageRasterBackend: 'pdfium',
         },
         getTotalPages() {
             return pdfjsBackend.getTotalPages();
         },
         async getMetadata() {
-            const [pdfjsMeta, mupdfMeta] = await Promise.all([
-                pdfjsBackend.getMetadata(),
-                Promise.resolve(mupdfDoc ? getMupdfDocMetadata(mupdfDoc) : null),
-            ]);
-            if (pdfjsMeta && mupdfMeta) return { ...pdfjsMeta, ...mupdfMeta };
-            return mupdfMeta ?? pdfjsMeta;
+            return pdfjsBackend.getMetadata();
         },
         async getOutline() {
-            return (await pdfjsBackend.getOutline()) ?? (mupdfDoc ? getMupdfDocOutline(mupdfDoc) : null);
+            return pdfjsBackend.getOutline();
         },
         async loadPageData(pageNum) {
             const pageData = await pdfjsBackend.loadPageData(pageNum);
+            const vectors = await extractPdfjsPageVectors(pageData.pdfjsPage, pageData.viewport);
+            const { readTableEvidence, withPageVectors } = buildPdfjsVectorHelpers(vectors, pageData.rawItems);
             let rasterPromise = null;
             return {
                 ...pageData,
-                textEncoding: inspectMupdfPageTextEncoding(getMupdfDoc(), pageNum),
-                readTableEvidence: selectBands => readMupdfTableEvidence(getMupdfDoc(), pageNum, pageData.viewport, selectBands),
-                withPageVectors: handler => withMupdfPageVectors(getMupdfDoc(), pageNum, pageData.viewport, handler),
+                textEncoding: inspectPdfjsPageTextEncoding(pageData.rawItems),
+                readTableEvidence,
+                withPageVectors,
                 renderPageCanvas: async (scale = 1, clip = null) => {
-                    const doc = getMupdfDoc();
+                    const doc = await getPdfiumDoc();
                     if (scale !== 1 || clip) {
                         const { width, height } = pageData.viewport;
-                        return renderMupdfPageToCanvas(doc, pageNum, { width: width * scale, height: height * scale }, clip);
+                        return renderPdfiumPageToCanvas(doc, pageNum, { width: width * scale, height: height * scale }, clip);
                     }
                     if (!rasterPromise) {
-                        rasterPromise = Promise.resolve(renderMupdfPageToCanvas(doc, pageNum, pageData.viewport));
+                        rasterPromise = renderPdfiumPageToCanvas(doc, pageNum, pageData.viewport);
                     }
                     return rasterPromise;
                 },
-                pageRasterBackend: 'mupdf',
+                pageRasterBackend: 'pdfium',
             };
         },
         async destroy() {
             await pdfjsBackend.destroy();
-            mupdfDoc?.destroy?.();
-            mupdfDoc = null;
+            if (pdfiumDocPromise) {
+                const doc = await pdfiumDocPromise.catch(() => null);
+                doc?.destroy?.();
+                pdfiumDocPromise = null;
+            }
         },
     };
 }

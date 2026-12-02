@@ -11,11 +11,14 @@ for (const [location, metadata] of Object.entries(lock.packages)) {
     if (!installed) continue;
     const license = installed.license || metadata.license;
     assert.ok(license, `Missing dependency license: ${installed.name}`);
+    const orBranches = String(license).replace(/^\(|\)$/g, '').split(/\s+OR\s+/i);
+    const hasPermissiveBranch = orBranches.some(branch => !/\b(?:AGPL|GPL|LGPL)\b/i.test(branch));
+    assert.ok(hasPermissiveBranch, `Copyleft-only dependency prohibited in Apache-2.0 build: ${installed.name} (${license})`);
     packages.push({ name: installed.name, version: installed.version, license, native: filesNative(location) });
 }
 
 function filesNative(location) {
-    return /(?:napi|canvas|mupdf)/i.test(location);
+    return /(?:napi|canvas|pdfium|onnxruntime)/i.test(location);
 }
 
 assert.equal(JSON.parse(await fs.readFile('test/fixtures/generated/LICENSE.json', 'utf8')).license, 'CC0-1.0');

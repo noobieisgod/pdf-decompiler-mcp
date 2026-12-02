@@ -1,6 +1,12 @@
 # Handoff
 
-**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — Phase 3 retrieval, v4.0 MCP surface & Verifiable Claim Gate shipped; Phase 4 ONNX PP-OCR + Apache-2.0 PDFium migration next)
+**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — Phase 4 Apache-2.0 PDFium WASM migration + zero-Python pure-Node ONNX PP-OCR shipped (`rev 41`); Phase 5 CLI/Skill/v4.0.0 release next)
+
+**2026-12-03 Phase 4 shipped (`EXTRACTION_REVISION = 41`, `Apache-2.0`, zero MuPDF, zero copyleft).**
+- **Apache-2.0 PDFium WASM + PDF.js vector path backend:** Replaced `mupdf` (`AGPL-3.0-only`) with `@hyzyla/pdfium@3.0.0` (MIT / BSD-3-Clause Chromium PDFium WASM, `src/backend/pdfium-runtime.mjs`) and PDF.js v5 DrawOPS CTM vector path extraction (`src/backend/pdfjs-vectors.mjs`, `backend: 'hybrid-pdfium-pdfjs'`). Uninstalled `mupdf`, deleted `mupdf-runtime.mjs`/`mupdf-page-data.mjs`, relicensed `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `package.json`, `manifest.json`, and license/repo/package scripts cleanly to **`Apache-2.0`**.
+- **Mandatory 90-PDF blind held-out olmOCR parity gate (421 checks) PASSED & BEAT MuPDF across every category:** `headers_footers` `31.2%` (`20/64`, parity), `long_tiny_text` `51.2% -> 52.0%` (`66/127`, `+0.8 pp`), `multi_column` `57.1% -> 62.7%` (`79/126`, `+5.6 pp`), `tables` `54.8% -> 56.7%` (`59/104`, `+1.9 pp`), **overall micro `50.8% -> 53.2%` (`224/421`, `+2.4 pp`), macro `48.6% -> 50.7%` (`+2.1 pp`)**.
+- **Zero-Python pure-Node ONNX PP-OCR:** Added optional `onnxruntime-node@1.31.1` (MIT) + `src/extract/ocr-models.mjs`, `src/extract/ppocr-worker.mjs` (pure-Node ONNX metadata dictionary extraction, DBNet detection + unclip, CTC greedy decode), and `src/extract/ocr-onnx-node.mjs`, wired as `ocrEngine: 'onnx'` with Tesseract CLI fallback. Live-verified on Windows Node 24 (`test/ocr-onnx-node.test.mjs`, `2/2` pass in `387 ms`, zero Python).
+- **Verified:** `npm run license:check` (`89` packages, **0** copyleft-only packages), `22/22` live Tesseract OCR (`19.75 s`), `test:local-pdfs` (`Heavy Test One` 94pp `7.38 s`, `Medium Test One` `1.14 s`, `Medium Test Two` `2.31 s`), full unit suite green.
 
 **2026-12-03 Phase 3 shipped (`SCHEMA_VERSION = 4.0.0`, `BM25_INDEX_VERSION = 5`).**
 - **Retrieval overhaul:** True inverted postings index in `src/search/bm25.mjs` (recursive `outline.items`, conservative field boosts, deferred word-boundary-safe `excerpt()`, `pageScore`, pooled cross-doc page stats); length-sorted batching, packed binary `Float32Array` (`semantic.bin` + `semantic.meta.json`) persistence, RRF grouped-vs-ungrouped ID deduplication, and cosine floor (`0.15`) in `src/search/semantic.mjs` & `src/cache/cache-manager.mjs`.

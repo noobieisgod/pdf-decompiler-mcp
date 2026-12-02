@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { openMupdfDocument } from '../src/backend/mupdf-runtime.mjs';
+import { openPdfiumDocument } from '../src/backend/pdfium-runtime.mjs';
 
 test('real-world evaluation manifest matches included PDFs and keeps TSMC download-only', async () => {
     const manifest = JSON.parse(await fs.readFile('evaluation/manifest.json', 'utf8'));
@@ -14,7 +14,12 @@ test('real-world evaluation manifest matches included PDFs and keeps TSMC downlo
         const bytes = await fs.readFile(file);
         assert.equal(bytes.length, sample.bytes, sample.id);
         assert.equal(createHash('sha256').update(bytes).digest('hex'), sample.sha256, sample.id);
-        assert.equal(openMupdfDocument(bytes).countPages(), sample.pages, sample.id);
+        const doc = await openPdfiumDocument(bytes);
+        try {
+            assert.equal(doc.getPageCount(), sample.pages, sample.id);
+        } finally {
+            doc.destroy();
+        }
     }
     const heavy = manifest.samples.find(item => item.id === 'heavy-test-one');
     assert.equal(heavy.distribution, 'download-only');
