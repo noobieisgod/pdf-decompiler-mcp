@@ -13,3 +13,4 @@ evaluation/pdfs/Heavy Test One.pdf
 evaluation/pdfs/*.tmp-*
 .DS_Store
 Thumbs.db
+desktop.ini

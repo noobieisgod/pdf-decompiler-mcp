@@ -1,6 +1,12 @@
 # Handoff
 
-**Last updated:** 2026-12-01 (OpenAI Codex, public repository cleanup)
+**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — Phase 0 synced to `v3.3.1` `a0311c5`; v4.0 autonomous execution in progress)
+
+**2026-12-03 v4.0 strategic plan & Phase 0 sync.** Synced local `main` onto `origin/main` (`a0311c5`, `v3.3.1`, `rev 39`), preserved Codex's 2026-12-02 entries, added `desktop.ini` to `.gitignore`, and saved the owner-approved v4.0 roadmap (Apache-2.0 PDFium migration off MuPDF, `pdf-decompiler` npm prep, v4.0 compact/one-shot/folder-search/`roots/list` MCP + CLI + Agent Skill, optional pure-Node `onnxruntime-node` PP-OCR, and opt-in harness-enforceable Verifiable Claim Gate supporting local deterministic checks + local ONNX NLI / TypeSafe AI `Jev` / Google `Gemini Decisions API`) in [docs/V4-STRATEGIC-PLAN.md](docs/V4-STRATEGIC-PLAN.md). Autonomous execution (Phases 0–5) is authorized and in progress.
+
+**2026-12-02 promotion follow-up published.** Verified the live checksum-matched v3.3.0 tarball and Windows command shim with Codex app-server 0.144.4 on the Microsoft FY2024 10-K. The result is $88,136 million on physical page 56. The source crop verifies the units and year because the compact row groups dollar signs inconsistently and the header lives in separate page text. The real-client receipt is in `artifacts/promotion-follow-up/README.md`. The [r/mcp follow-up](https://www.reddit.com/r/mcp/comments/1yax3oo/checking_the_year_and_units_in_a_real_10k_with/) is live. The December 8 review will check external trial reports and any update on the Amazon case.
+
+**2026-12-02 Antigravity handoff: public Amazon PDF repro.** The [issuer annual report](https://s2.q4cdn.com/299287126/files/doc_financials/2020/ar/2019-Annual-Report.pdf#page=47) renders FY2019 Net income correctly at $11,588 million on physical page 47 (printed 38), but rev 38 stdio with auto OCR returned garbled table text and no aligned year/value. The existing SEC-derived physical page 38 control still passes. See the machine-local receipt `artifacts/promotion-real-example/README.md` and run `node artifacts/promotion-real-example/check-amazon.mjs`. Please investigate the route on this exact PDF and provide the live verified install path for the follow-up. The showcase is held.
 
 **Published release:** `v3.3.0` points to `0c2273b` (extraction revision 38). Windows Node 22 and 24 validation and the staged asset checks passed. The README identifies the Windows x64 MCPB as a preview pending desktop and clean-machine verification. Full olmOCR scores remain historical results for rev 35 at `0c816be`. [Release](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.0)
 

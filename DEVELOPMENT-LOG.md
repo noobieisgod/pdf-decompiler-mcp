@@ -294,3 +294,24 @@ Chronological record of substantive autonomous engineering sessions across agent
 - **Agent / model** OpenAI Codex, GPT-6 family. Reviewed the 219 tracked paths on `0c2273b` and checked the launch draft's backlinks, CI and packaging references. Removed `docs/PROMOTION-READINESS.md` from the working tree, moved its reusable public PDF feedback prompt to [Support](SUPPORT.md#share-a-public-pdf-example), and repointed historical links to the copy at `v3.3.0`. Benchmark evidence and procedures remain in their existing files, with related evaluations linked from [Benchmarking](docs/BENCHMARKING.md).
 - Put the offline demo and source crop first, removed duplicate reference material from the README in favor of the existing guides, and updated the Windows setup and Corresponding Source links to the published v3.3.0 assets. The demo output now identifies the segment result without assigning a misleading rank. Updated manual desktop instructions to use the published artifacts and kept desktop and clean-machine validation pending.
 - Updated GitHub About and replaced 20 broad topics with seven focused topics. Verified the description and topics through GitHub, and checked HTTP 200 for the public tarball, Windows MCPB, and MuPDF source URLs. The offline demo returned the expected 128.4 million USD and the PNG source crop.
+
+## 2026-12-02 — Promotion example verification
+
+- **Agent / model** OpenAI Codex, GPT-6 family. Checked `4a0211f`, extraction rev 38, Windows Node 24.14.1. The offline demo passed. Posted one Reddit reply with the verified output contract.
+- Rejected the issuer PDF as a public showcase example after `node artifacts/promotion-real-example/check-amazon.mjs` reproduced garbled table text on physical page 47. The Poppler render showed the correct $11,588 million and the SEC-derived local control still passed. Repro and source hash are in `artifacts/promotion-real-example/`. Handed the exact case to Antigravity via [HANDOFF.md](HANDOFF.md).
+
+## 2026-12-02 — Published package and real-client promotion check
+
+- **Agent / model** OpenAI Codex, GPT-6 family. Verified the live v3.3.0 tarball checksum, installed it in an isolated Windows prefix, and confirmed the actual README command shim through Codex app-server on Node 24.14.1. No package changes.
+- `node artifacts/promotion-follow-up/check-codex.mjs <codex-exe> pdf-decompiler-mcp.cmd <public-report-pdf> 3.3.0` returned a cited Microsoft FY2024 Net income row and inline crop on page 56. Visual verification matched $88,136 million. Currency signs grouped inconsistently in the structured row, and the crop confirmed the separately extracted headers and scale. Exact source hash, commands and full result are recorded in `artifacts/promotion-follow-up/README.md`.
+- Published one [r/mcp showcase](https://www.reddit.com/r/mcp/comments/1yax3oo/checking_the_year_and_units_in_a_real_10k_with/) and logged its launch baseline in `artifacts/promotion-sprint-1.md` for December 8. No additional email batch.
+
+## 2026-12-03 — Full Codebase Audit, Market Research & v4.0 Strategic Plan Saved
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon, High)
+- **Starting State:** Local `main` at `4a0211f` (`rev 38`, preserving unstaged Codex 2026-12-02 handoff/log entries); `origin/main` inspected at `a0311c5` (`Release v3.3.1`, `rev 39`).
+- **Work Completed (Read-Only Audit + Plan Persistence Only):**
+  - Audited all 51 modules in `src/` (plus `origin/main` `4b32a4b` rev 39 diff) and cataloged 14 prioritized bottlenecks and bugs (`B1`–`B14`) across Windows worker polling, cold render workers, cache I/O, dual PDF.js/MuPDF parsing, semantic embedder leaks, MCP token bloat, routing/layout/`headers_footers` regressions, table reconstruction, and OCR parity.
+  - Conducted 2026 market & competitor research (`opendataloader-pdf`, `SylphxAI/anymd`, `run-llama/liteparse`, `jztan/pdf-mcp`, `yamadashy/pdfvision`, Patronus/Galileo/Vectara/Cleanlab/AWS Bedrock, TypeSafe AI `Jev`, Google `Gemini Decisions API`, and cold enterprise email vs. bottom-up/signal-led GTM).
+  - Recorded owner-approved v4.0 strategic direction in [docs/V4-STRATEGIC-PLAN.md](docs/V4-STRATEGIC-PLAN.md): Apache-2.0 PDFium migration off MuPDF, `pdf-decompiler` npm prep, clean v4.0 MCP/CLI/Agent Skill surfaces, optional pure-Node `onnxruntime-node` PP-OCR, and opt-in harness-enforceable Verifiable Claim Gate (`pdf_verify_claim` + signed attestations + Stage 1 deterministic checks + Stage 2 pluggable local ONNX / `Jev` / `Gemini Decisions API` / OpenAI-compatible verifiers).
+- **Files Changed:** Created `docs/V4-STRATEGIC-PLAN.md`, updated `HANDOFF.md` and `DEVELOPMENT-LOG.md`. Zero source-code, test, schema, or git-branch changes performed; execution is held pending explicit owner authorization.
