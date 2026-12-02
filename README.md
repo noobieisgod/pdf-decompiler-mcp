@@ -23,21 +23,55 @@ node examples/demo-verified-citations.mjs
 
 ## Install v3.3.0 on Windows
 
-Install Node.js 22 or 24. Run the following in PowerShell, replacing `C:\Documents\PDFs` with your PDF folder. The server denies local file access until you configure an allowed folder.
+Install Node.js 22 or 24, then open a regular **Command Prompt (`cmd.exe`)** (no administrator prompt or repo checkout needed). The server denies local file access until you pass at least one `--allow-root` folder. Replace `C:\Users\You\Documents\My PDFs` with your PDF folder (paths with spaces work inside quotes; do not add a trailing `\` before the closing quote).
 
-```powershell
-npm.cmd install --global "https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/pdf-decompiler-mcp-3.3.0.tgz"
-(Get-Command pdf-decompiler-mcp.cmd).Source
-pdf-decompiler-mcp.cmd doctor --cache-mode none --allow-root "C:\Documents\PDFs"
+```cmd
+npm install -g "https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/pdf-decompiler-mcp-3.3.0.tgz"
 ```
 
-**Codex.** Add a local stdio MCP server and open a new Codex task to check discovery. You can register it from the CLI with:
+After registration, your client starts the server automatically when needed — no terminal needs to stay open.
 
-```powershell
-codex mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Documents\PDFs"
+**Codex (CLI and Desktop).** Register the installed server in Command Prompt, then start a new Codex CLI session or restart Codex Desktop to confirm discovery:
+
+```cmd
+codex mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
 ```
 
-**Claude Desktop.** Download the [Windows x64 MCPB preview](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/pdf-decompiler-mcp-3.3.0.mcpb), install it under Extensions in desktop settings, and select only the folders it needs. The bundle passed automated Windows install and stdio checks. Manual Codex and Claude Desktop checks and clean-machine MCPB validation are pending. [Client compatibility and test steps](docs/CLIENT-COMPATIBILITY.md)
+**Antigravity (CLI and Desktop).** Reuse the same installed server with `agy` (writes `%USERPROFILE%\.gemini\config\mcp_config.json`, shared with Antigravity Desktop):
+
+```cmd
+agy mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
+```
+
+Or merge this entry into the existing `"mcpServers"` object in `%USERPROFILE%\.gemini\config\mcp_config.json` (in Antigravity Desktop, open **Customizations → Installed → MCP Servers → Copy Config File Path**):
+
+```json
+{
+  "mcpServers": {
+    "pdf-decompiler-mcp": {
+      "command": "pdf-decompiler-mcp.cmd",
+      "args": [
+        "--allow-root",
+        "C:\\Users\\You\\Documents\\My PDFs"
+      ]
+    }
+  }
+}
+```
+
+**Claude Code.** Reuse the same installed server:
+
+```cmd
+claude mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
+```
+
+**Claude Desktop.** Download the [Windows x64 MCPB preview](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/pdf-decompiler-mcp-3.3.0.mcpb), install it under **Settings → Desktop app → Extensions → Advanced settings → Install Extension**, and choose only the PDF folders it needs. The bundle passed automated Windows unpack, `doctor`, and stdio checks. Manual Codex Desktop, Antigravity Desktop, and Claude Desktop UI checks and clean-machine MCPB validation remain pending. [Client compatibility and test steps](docs/CLIENT-COMPATIBILITY.md)
+
+Optional preflight check in Command Prompt:
+
+```cmd
+pdf-decompiler-mcp.cmd doctor --cache-mode none --allow-root "C:\Users\You\Documents\My PDFs"
+```
 
 For other setups, follow the clone and install steps above and start the server with `node src/index.mjs --allow-root <directory>`. Windows Node 22 and 24 are the release targets. Linux and macOS receive best-effort CI coverage. [Release downloads and checksums](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.0)
 
