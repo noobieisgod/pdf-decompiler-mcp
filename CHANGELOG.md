@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.0.0
+
+- **Permissive Apache-2.0 Relicensing & PDFium WASM Backend (`EXTRACTION_REVISION = 41`):** Replaced AGPL `mupdf` with `@hyzyla/pdfium` (MIT / BSD-3-Clause Chromium PDFium WASM) and PDF.js v5 DrawOPS CTM vector path extraction (`src/backend/pdfium-runtime.mjs`, `src/backend/pdfjs-vectors.mjs`). Zero copyleft runtime dependencies (`npm run license:check` enforces permissive-only dependencies). Beat MuPDF across every category on the frozen 90-PDF blind held-out olmOCR split (`50.8% -> 53.2%` micro, `+5.6 pp` multi-column, `+1.9 pp` tables).
+- **Verifiable Claim Gate (`pdf_verify_claim`, `pdf-decompiler verify` / `gate`, `pdf-decompiler/verify`):** Two-stage factual & quantitative verification combining Stage 1 local deterministic checks (numeric grounding, table `(in millions)` unit scaling, accounting-negative sign fidelity, temporal/year matching, derived math `sum/diff/ratio/% change`) with Stage 2 opt-in semantic decision models (live-verified **TypeSafe AI `Jev`**, `12/12` precision/recall in `1.15 s`, plus pluggable `gemini-decisions`, `openai-compat`, and `local-onnx` adapters), HMAC-SHA256 signed attestations (`signAttestation`/`verifyAttestation`), and an opt-in Stop Hook (`examples/hooks/verify-claims-hook.mjs`).
+- **Three Surfaces from One Package (`pdf-decompiler`, keeping `pdf-decompiler-mcp` alias):**
+  - Unified CLI (`mcp`, `setup`, `inspect`, `search`, `read`, `table`, `crop`, `verify`, `gate`, `ocr install`, `doctor`)
+  - Agent Skill (`skills/pdf-decompiler/SKILL.md`)
+  - v4.0 MCP Server (`SCHEMA_VERSION = 4.0.0`, 10 tools): one-shot `source` path calls with automatic session handle reuse, bounded `pdf_search_folder` (up to 32 PDFs), `pdf_verify_claim`, `pdf_close({ sourceId })`, default compact citations, structured `detail: "compact"`, MCP `roots/list` workspace auto-authorization, and `hidden_text_suspected` prompt-injection diagnostics.
+- **Zero-Python Pure-Node ONNX PP-OCR (`ocrEngine: "onnx"`):** Added optional `onnxruntime-node` PP-OCR worker (`src/extract/ppocr-worker.mjs`, `src/extract/ocr-models.mjs`, `pdf-decompiler ocr install`) running Apache-2.0 PP-OCR models directly over RGBA buffers without Python, keeping Tesseract CLI as default fallback.
+- **Retrieval, Runtime & Extraction Overhaul:** Inverted postings BM25 index (`BM25_INDEX_VERSION = 5`) with recursive nested outline indexing and field boosts; length-sorted semantic batching + packed binary `Float32Array` (`semantic.bin`) cache + RRF grouped-vs-ungrouped ID deduplication; pooled idle-timed clipped render worker; adaptive Windows worker polling; 32×32 occupancy-grid `rasterCoverage`, preserved `rowSpan` on empty-row pruning, and currency-column merging.
+
 ## 3.3.1
 
 - Detect unmapped or corrupted native font encodings (`U+FFFD` / control-character glyphs) via MuPDF without false-triggering on intentionally mapped Private Use Area (`U+E000`–`U+F8FF`) text (`EXTRACTION_REVISION = 39`).

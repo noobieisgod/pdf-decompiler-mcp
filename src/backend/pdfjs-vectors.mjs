@@ -1,3 +1,4 @@
+import '../../pdfjs-polyfill.mjs';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const OPS = pdfjsLib.OPS;

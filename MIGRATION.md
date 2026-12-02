@@ -1,3 +1,21 @@
+# Migration to PDF Decompiler 4.0.0
+
+Version 4.0.0 relicenses the project to **Apache-2.0** (replacing AGPL `mupdf` with PDFium WASM + PDF.js CTM vectors), publishes as **`pdf-decompiler`** (retaining the `pdf-decompiler-mcp` bin alias), and bumps `SCHEMA_VERSION` from `3.0.0` to `4.0.0` (`EXTRACTION_REVISION = 41`, `BM25_INDEX_VERSION = 5`).
+
+## Breaking changes from 3.x to 4.0.0
+
+| Area | 3.x | 4.0.0 |
+| --- | --- | --- |
+| License | `AGPL-3.0-only` (MuPDF) | `Apache-2.0` (PDFium WASM + PDF.js, zero copyleft) |
+| Package & CLI | `pdf-decompiler-mcp` (MCP only) | `pdf-decompiler` (CLI + Agent Skill + MCP; `pdf-decompiler-mcp` alias preserved) |
+| Envelope `schemaVersion` | `"3.0.0"` | `"4.0.0"` |
+| `pdf_search` / `pdf_search_documents` default `citationDetail` | `"full"` | `"compact"` (pass `citationDetail: "full"` to restore v3 verbose envelope citations) |
+| Tool count | 8 tools | 10 tools (adds `pdf_search_folder` and `pdf_verify_claim`) |
+| Document references | Required prior `pdf_open` | Accepts either `{ documentId, extractionFingerprint }` OR one-shot `{ source }` |
+| `pdf_close` | Required `documentId` + `extractionFingerprint` | Also accepts `{ sourceId }` alone |
+
+---
+
 # Migration to PDF Decompiler MCP 3.0.0
 
 Version 3.0.0 is a breaking rebrand and workflow change from Lightweight PDF MCP for Claude AI. The old `extract_pdf_content` tool is removed. It is not registered, aliased, or wrapped.

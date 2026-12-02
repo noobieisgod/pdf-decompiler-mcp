@@ -1,112 +1,115 @@
-# PDF Decompiler MCP
+# PDF Decompiler (`pdf-decompiler`)
 
-Local PDF MCP server for cited search, tables, and OCR.
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-22%20%7C%2024-green.svg)](package.json)
 
-[**Try the demo**](#see-it-work-before-installing) · [**Install v3.3.1**](#install-v331-on-windows)
+**Apache-2.0, local-first PDF evidence, cited retrieval, and verifiable claim-gate engine for AI agents — shipping as a CLI, Agent Skill, and MCP Server from one package.**
 
-Search PDFs from a Model Context Protocol (MCP) client and retrieve the pages, table cells, or image crops that support an answer. Each citation identifies the source page and can include a bounding box so you can check the evidence in the PDF.
+> **Why PDF Decompiler?** Dumping a 100-page financial filing or technical manual into an LLM burns tens of thousands of tokens, scrambles multi-column layouts, drops table unit headers (`(in millions)` vs `(in thousands)`), and lets agents hallucinate numbers silently.
+> **PDF Decompiler** extracts bounded, coordinate-cited text, tables (with verbatim titles, units & headers), and crisp visual crops locally on CPU — and verifies agent claims with **Stage 1 local deterministic math/unit/year checks** + **Stage 2 opt-in decision models (TypeSafe AI `Jev`)** returning **HMAC-SHA256 signed attestations**.
 
-## See it work before installing
+---
 
-What was Northwind Instruments' FY2024 consolidated net income? The offline demo searches a [fictional annual report](evaluation/samples/sample-annual-report.pdf), reads the relevant table, and renders a crop. Page 14 shows **$128.4 million**, with the title, units, year, and row visible together. Page 6 reports a different figure for a single segment in thousands.
+## Quick Start (30 Seconds)
 
-![PDF source crop showing Northwind Instruments consolidated net income of 128.4 million USD in the 2024 column](docs/assets/demo-crop-proof.png)
+### 1. CLI (`npx -y pdf-decompiler`)
 
-[Watch the full walkthrough](docs/assets/demo-walkthrough.gif) or run it with Node.js 22 or 24:
+```bash
+# Inspect structure, outline, and table counts
+npx -y pdf-decompiler inspect evaluation/samples/sample-annual-report.pdf
 
-```powershell
-git clone https://github.com/noobieisgod/pdf-decompiler-mcp.git
-cd pdf-decompiler-mcp
-npm ci
-node examples/demo-verified-citations.mjs
+# Cited BM25 search (compact page-level hits)
+npx -y pdf-decompiler search evaluation/samples/sample-annual-report.pdf "Revenue" --page
+
+# Read target pages as low-token cited Markdown
+npx -y pdf-decompiler read evaluation/samples/sample-annual-report.pdf --pages 1-2 --markdown --compact
+
+# Render a crisp clipped visual proof crop
+npx -y pdf-decompiler crop evaluation/samples/sample-annual-report.pdf 1 --bbox 40,40,400,250 --out proof.png
+
+# Verify a factual claim against cited PDF elements (deterministic + optional Jev)
+npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 million" --elements table:12:1 --provider auto
 ```
 
-## Install v3.3.1 on Windows
+### 2. MCP Server (Claude Code, Claude Desktop, Codex, Cursor, VS Code)
 
-Install Node.js 22 or 24, then open a regular **Command Prompt (`cmd.exe`)** (no administrator prompt or repo checkout needed). The server denies local file access until you pass at least one `--allow-root` folder. Replace `C:\Users\You\Documents\My PDFs` with your PDF folder (paths with spaces work inside quotes; do not add a trailing `\` before the closing quote).
+Generate the exact configuration snippet for your client:
 
-```cmd
-npm install -g "https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.1/pdf-decompiler-mcp-3.3.1.tgz"
+```bash
+npx -y pdf-decompiler setup --client claude-code --allow-root ./pdfs
+npx -y pdf-decompiler setup --client codex --allow-root ./pdfs
+npx -y pdf-decompiler setup --client claude-desktop --allow-root ./pdfs
 ```
 
-After registration, your client starts the server automatically when needed — no terminal needs to stay open.
-
-**Codex (CLI and Desktop).** Register the installed server in Command Prompt, then start a new Codex CLI session or restart Codex Desktop to confirm discovery:
-
-```cmd
-codex mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
-```
-
-**Antigravity (CLI and Desktop).** Reuse the same installed server with `agy` (writes `%USERPROFILE%\.gemini\config\mcp_config.json`, shared with Antigravity Desktop):
-
-```cmd
-agy mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
-```
-
-Or merge this entry into the existing `"mcpServers"` object in `%USERPROFILE%\.gemini\config\mcp_config.json` (in Antigravity Desktop, open **Customizations → Installed → MCP Servers → Copy Config File Path**):
+Or add directly to your MCP config:
 
 ```json
 {
   "mcpServers": {
-    "pdf-decompiler-mcp": {
-      "command": "pdf-decompiler-mcp.cmd",
-      "args": [
-        "--allow-root",
-        "C:\\Users\\You\\Documents\\My PDFs"
-      ]
+    "pdf-decompiler": {
+      "command": "npx",
+      "args": ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]
     }
   }
 }
 ```
 
-**Claude Code.** Reuse the same installed server:
+*(Backward compatible: `pdf-decompiler-mcp` bin alias and zero-arg stdio launch continue to work unchanged.)*
 
-```cmd
-claude mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
-```
+### 3. Agent Skill
 
-**Claude Desktop.** Download the [Windows x64 MCPB preview](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.1/pdf-decompiler-mcp-3.3.1.mcpb), install it under **Settings → Desktop app → Extensions → Advanced settings → Install Extension**, and choose only the PDF folders it needs. The bundle passed automated Windows unpack, `doctor`, and stdio checks. Manual Codex Desktop, Antigravity Desktop, and Claude Desktop UI checks and clean-machine MCPB validation remain pending. [Client compatibility and test steps](docs/CLIENT-COMPATIBILITY.md)
+Install the included [Agent Skill](skills/pdf-decompiler/SKILL.md) so coding agents automatically prefer low-token cited retrieval, check table units, escalate to visual crops, and run `pdf_verify_claim` before presenting high-stakes numbers.
 
-Optional preflight check in Command Prompt:
+---
 
-```cmd
-pdf-decompiler-mcp.cmd doctor --cache-mode none --allow-root "C:\Users\You\Documents\My PDFs"
-```
+## Verifiable Claim Gate (`pdf_verify_claim`)
 
-For other setups, follow the clone and install steps above and start the server with `node src/index.mjs --allow-root <directory>`. Windows Node 22 and 24 are the release targets. Linux and macOS receive best-effort CI coverage. [Release downloads and checksums](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.1)
+Enterprise and high-stakes workflows cannot rely on unverified LLM summaries. **PDF Decompiler v4.0** ships an opt-in, harness-enforceable **Verifiable Claim Gate**:
 
-## Search, read, and verify PDFs
+1. **Stage 1 — Local Deterministic Gate (~0–1 ms, 0 API tokens):** Resolves cited canonical `elementIds` from the exact extraction generation (rejecting stale/fabricated IDs), verifies numeric grounding, resolves table unit notes (`(in thousands/millions/billions)`), checks accounting-negative signs `(15.0)`, validates years/periods, and checks derived arithmetic (`sum`, `difference`, `ratio`, `share %`, `% change`).
+2. **Stage 2 — Pluggable Decision Models (Opt-In):** Supports **TypeSafe AI `Jev`** (`TYPESAFE_API_KEY`, evaluating 4 parallel calibrated `noul` probabilities in ~160 ms), plus pluggable `gemini-decisions`, `openai-compat`, and `local-onnx` adapters.
+3. **Cryptographic Attestation & Harness Enforcement:** Every verdict is signed with **HMAC-SHA256** (`pdf-decompiler/verify` exports `verifyAttestation()`). Pair with the included [Stop Hook](examples/hooks/verify-claims-hook.mjs) or `pdf-decompiler gate` to block any agent output containing unverified, `unsubstantiated`, or `contradicted` claims.
 
-1. Open a local PDF with `pdf_open`. Get a document ID and an extraction fingerprint for subsequent calls.
-2. Use `pdf_search` to find cited passages or `pdf_search_documents` to search across open PDFs. Read the relevant pages or table cells with `pdf_get_pages` or `pdf_get_element`.
-3. When the exact layout matters, use `pdf_render_page` to view a bounded source crop. Close the document with `pdf_close`.
+**Controlled 12-Case Benchmark ([docs/VERIFICATION-BENCHMARK.md](docs/VERIFICATION-BENCHMARK.md)):** `12/12` (`100%` precision & recall across 4 positive controls + 8 adversarial wrong-year, wrong-unit, wrong-scope, sign-flip, swapped-entity, and miscomputed-ratio traps; `5/8` traps short-circuited locally in `0–1 ms` with `0` API tokens).
 
-Install Tesseract and put it on `PATH` to read scanned PDFs. RapidOCR is an opt-in offline CPU provider with a separate Python setup. [OCR and server configuration](docs/CONFIGURATION.md)
+---
 
-### Eight composable tools
+## Extraction, OCR & Permissive Apache-2.0 Architecture
+
+- **100% Permissive Stack (`Apache-2.0`):** Powered by Chromium **PDFium WASM** (`@hyzyla/pdfium`, MIT/BSD-3-Clause) + **PDF.js** (`Apache-2.0`) CTM vector path extraction — **zero AGPL/GPL runtime dependencies** (`npm run license:check` enforces permissive-only licenses).
+- **Verified Extraction Parity:** On the frozen 90-PDF blind held-out olmOCR split (`421` checks), v4.0 PDFium + PDF.js (`rev 41`) improved over v3.3 MuPDF (`rev 39`) across every category: `50.8% -> 53.2%` overall micro (`+2.4 pp`), `57.1% -> 62.7%` multi-column (`+5.6 pp`), and `54.8% -> 56.7%` tables (`+1.9 pp`).
+- **Local OCR (Tesseract + Zero-Python Pure-Node ONNX PP-OCR):** Uses Tesseract CLI by default, or opt into zero-Python CPU PP-OCR via `onnxruntime-node`:
+  ```bash
+  npx -y pdf-decompiler ocr install
+  npx -y pdf-decompiler mcp --ocr-engine onnx --allow-root ./pdfs
+  ```
+- **Security & Isolation:** Deny-by-default local root allowlists (with optional MCP `roots/list` workspace auto-authorization), DNS-pinned HTTPS SSRF protection, isolated parser/render worker subprocesses with memory/wall-clock termination, and `hidden_text_suspected` prompt-injection diagnostics.
+
+---
+
+## MCP Tool Surface (`SCHEMA_VERSION = 4.0.0`)
 
 | Tool | Purpose |
 | --- | --- |
-| `pdf_open` | Open a PDF and prepare it for retrieval |
-| `pdf_document_info` | Inspect document, extraction, OCR, and cache status |
-| `pdf_search` | Find cited evidence in one document |
-| `pdf_search_documents` | Search across open documents |
-| `pdf_get_pages` | Read selected pages as structured content or Markdown |
-| `pdf_get_element` | Resolve an element or read a selected table range |
-| `pdf_render_page` | Render a page or crop as an inline image or resource |
-| `pdf_close` | Release an open document handle |
+| `pdf_open` | Open a local or HTTPS PDF and return generation-bound `documentId` + `extractionFingerprint` |
+| `pdf_document_info` | Return metadata, outline, counts, warnings, and cache status (supports one-shot `source`) |
+| `pdf_search` | Offline inverted-index BM25, phrase, semantic, or hybrid search with compact citations by default (supports one-shot `source`) |
+| `pdf_search_documents` | Ranked cited search across 2–8 open PDFs (supports compact & page modes) |
+| `pdf_search_folder` | Bounded cited search across up to 32 PDFs in an allowed local directory |
+| `pdf_get_pages` | Budgeted cited page retrieval in `markdown` or `structured` (`detail: "compact"` saves ~50% tokens) |
+| `pdf_get_element` | Resolve a single element or paginated table slice with verbatim `tableContext` (title, units, headers) |
+| `pdf_render_page` | Pooled, clipped PDFium visual proof rendering (`png`/`jpeg`, inline or resource URI) |
+| `pdf_verify_claim` | Two-stage Claim Gate returning `supported`/`unsubstantiated`/`contradicted` + signed HMAC-SHA256 attestation |
+| `pdf_close` | Release handles by `{ documentId, extractionFingerprint }` or `{ sourceId }` alone |
 
-See the [tool reference](docs/TOOLS.md) for inputs, response budgets, citations, and errors.
+---
 
-## Local processing and privacy
+## Documentation
 
-PDF parsing, OCR, indexing, and caching run locally. The server sends no telemetry. Your MCP client may send excerpts, tables, or images to its model provider. Review the [privacy and cache guide](docs/PRIVACY.md) and [security model](SECURITY.md) before opening sensitive PDFs.
-
-## Documentation and project resources
-
-- [Configuration](docs/CONFIGURATION.md), [architecture](docs/ARCHITECTURE.md), and [client compatibility](docs/CLIENT-COMPATIBILITY.md)
-- [Benchmark methods and results](docs/BENCHMARKING.md), [evaluation fixtures](evaluation/README.md), and [retrieval evaluation](docs/MCP-RETRIEVAL-EVALUATION.md)
-- [Changelog](CHANGELOG.md), [migration guide](MIGRATION.md), and [roadmap](ROADMAP.md)
-- [Contributing and validation](CONTRIBUTING.md) and [support and public PDF feedback](SUPPORT.md)
-
-[AGPL-3.0-only](LICENSE) · [Notices](NOTICE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Licensing and MuPDF Corresponding Source](docs/PROVENANCE.md)
+- [Architecture & Canonical Contract](docs/ARCHITECTURE.md)
+- [Tool & Schema Reference](docs/TOOLS.md)
+- [Configuration & Environment Variables](docs/CONFIGURATION.md)
+- [Verifiable Claim Gate Benchmark](docs/VERIFICATION-BENCHMARK.md)
+- [Migration Guide (v3 -> v4)](MIGRATION.md)
+- [Security Policy](SECURITY.md) & [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+- [Changelog](CHANGELOG.md)

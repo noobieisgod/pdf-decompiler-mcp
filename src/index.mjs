@@ -6,10 +6,12 @@ import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { loadConfig } from './config/runtime.mjs';
 import { missingTesseractLanguages } from './extract/ocr.mjs';
+import { detectOnnxOcr } from './extract/ocr-onnx-node.mjs';
 import { detectRapidOcr } from './extract/ocr-rapidocr.mjs';
 import { DocumentManager } from './runtime/document-manager.mjs';
 import { createServer } from './server/create-server.mjs';
 import { TimedTransport } from './runtime/timing.mjs';
+import { CLI_SUBCOMMANDS, runCliCommand } from './cli/index.mjs';
 
 export function parseArgs(args) {
     const overrides = {};
@@ -104,6 +106,15 @@ export async function runDoctor(overrides = {}) {
     }
     if (config.ocrPolicy === 'off') {
         checks.push({ name: 'ocr', status: 'pass', detail: 'OCR is disabled' });
+    } else if (config.ocrEngine === 'onnx') {
+        const available = await detectOnnxOcr();
+        checks.push({
+            name: 'ocr',
+            status: available ? 'pass' : 'warn',
+            detail: available
+                ? `Pure-Node ONNX PP-OCR runtime available (threads=${config.ocrThreads})`
+                : 'Pure-Node ONNX PP-OCR models not installed; run `pdf-decompiler ocr install` or switch to tesseract',
+        });
     } else if (config.ocrEngine === 'rapidocr') {
         const available = detectRapidOcr(config.rapidocrPython);
         checks.push({
@@ -143,17 +154,48 @@ function isDirectExecution() {
 
 if (isDirectExecution()) {
     const args = process.argv.slice(2);
-    if (args.includes('--version') || args.includes('-v')) {
-        console.log(`${pkg.name} ${pkg.version}`);
+    if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
+        console.log(pkg.version);
     } else if (args.includes('--help') || args.includes('-h')) {
-        console.log(`Usage: pdf-decompiler-mcp [doctor] [--allow-root <dir>...] [--deny-root <dir>...] [--cache-mode persistent|ephemeral|none] [--cache-directory <dir>] [--ocr-engine tesseract|rapidocr] [--ocr-languages <codes>] [--ocr-threads 1..4] [--debug] [--version]`);
-    } else {
-        const command = args[0] === 'doctor' ? runDoctor(parseArgs(args.slice(1))).then(report => {
+        console.log([
+            `pdf-decompiler v${pkg.version} — Apache-2.0 local-first PDF evidence, retrieval & claim-verification engine`,
+            '',
+            'Usage:',
+            '  pdf-decompiler [mcp] [--allow-root <dir>...] [--cache-mode persistent|ephemeral|none] [--ocr-engine tesseract|onnx|rapidocr]',
+            '  pdf-decompiler setup [--client claude-code|claude-desktop|cursor|codex|vscode] [--allow-root <dir>]',
+            '  pdf-decompiler inspect <pdf> [--json]',
+            '  pdf-decompiler search <pdf> <query> [--page] [--phrase] [--json]',
+            '  pdf-decompiler read <pdf> [--pages 1,2-4] [--markdown] [--compact] [--json]',
+            '  pdf-decompiler table <pdf> <elementId> [--compact] [--json]',
+            '  pdf-decompiler crop <pdf> <page> [--bbox x,y,w,h] [--out file.png] [--format png|jpeg]',
+            '  pdf-decompiler verify <pdf> --claim "..." --elements id1,id2 [--provider auto|deterministic|jev]',
+            '  pdf-decompiler gate [--input file.json]',
+            '  pdf-decompiler ocr install [--dir <path>]',
+            '  pdf-decompiler doctor [--allow-root <dir>...]',
+        ].join('\n'));
+    } else if (args[0] === 'doctor') {
+        runDoctor(parseArgs(args.slice(1))).then(report => {
             printDoctor(report);
             if (!report.ready) process.exitCode = 1;
-        }) : main(parseArgs(args));
-        command.catch(error => {
-            console.error(`[pdf-decompiler-mcp] ${error.message}`);
+        }).catch(error => {
+            console.error(`[pdf-decompiler] ${error.message}`);
+            process.exitCode = 1;
+        });
+    } else if (args[0] === 'mcp') {
+        main(parseArgs(args.slice(1))).catch(error => {
+            console.error(`[pdf-decompiler] ${error.message}`);
+            process.exitCode = 1;
+        });
+    } else if (CLI_SUBCOMMANDS.has(args[0])) {
+        runCliCommand(args[0], args.slice(1)).then(exitCode => {
+            if (exitCode) process.exitCode = exitCode;
+        }).catch(error => {
+            console.error(`[pdf-decompiler] ${error.message}`);
+            process.exitCode = 1;
+        });
+    } else {
+        main(parseArgs(args)).catch(error => {
+            console.error(`[pdf-decompiler] ${error.message}`);
             process.exitCode = 1;
         });
     }

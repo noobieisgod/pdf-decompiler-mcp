@@ -1,4 +1,4 @@
-name: Windows CI
+name: Cross-Platform CI
 
 on:
   push:
@@ -8,12 +8,13 @@ permissions:
   contents: read
 
 jobs:
-  windows-blocking:
+  ci:
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
         node: [22, 24]
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

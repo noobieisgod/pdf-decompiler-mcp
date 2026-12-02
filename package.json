@@ -1,9 +1,9 @@
 {
-    "name": "pdf-decompiler-mcp",
-    "version": "3.3.1",
-    "private": true,
+    "name": "pdf-decompiler",
+    "version": "4.0.0",
+    "private": false,
     "type": "module",
-    "description": "Local-first MCP server for bounded, cited PDF decomposition and retrieval",
+    "description": "Apache-2.0 local-first PDF evidence, retrieval, and verifiable claim-gate engine (CLI + Agent Skill + MCP)",
     "license": "Apache-2.0",
     "author": "Eric Lee (noobieisgod)",
     "repository": {
@@ -17,15 +17,26 @@
     "keywords": [
         "pdf",
         "mcp",
+        "cli",
+        "agent-skill",
+        "verification",
+        "hallucination",
         "retrieval",
         "ocr",
+        "pdfium",
         "local-first"
     ],
+    "exports": {
+        ".": "./src/index.mjs",
+        "./verify": "./src/verify/index.mjs"
+    },
     "bin": {
+        "pdf-decompiler": "./src/index.mjs",
         "pdf-decompiler-mcp": "./src/index.mjs"
     },
     "files": [
         "src",
+        "skills",
         "schemas",
         "docs",
         "manifest.json",

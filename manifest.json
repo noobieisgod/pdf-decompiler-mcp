@@ -1,10 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/v2.1.2/schemas/mcpb-manifest-v0.4.schema.json",
   "manifest_version": "0.4",
-  "name": "pdf-decompiler-mcp",
-  "display_name": "PDF Decompiler MCP",
-  "version": "3.3.1",
-  "description": "Local-first, bounded and cited PDF decomposition and retrieval over MCP.",
+  "name": "pdf-decompiler",
+  "display_name": "PDF Decompiler",
+  "version": "4.0.0",
+  "description": "Apache-2.0 local-first PDF evidence, cited retrieval, and verifiable claim-gate engine (CLI + Agent Skill + MCP).",
   "author": {
     "name": "Eric Lee (noobieisgod)",
     "url": "https://github.com/noobieisgod"
@@ -43,9 +43,11 @@
     { "name": "pdf_document_info", "description": "Return document, decomposition, cache, warning, and resource-lifetime information." },
     { "name": "pdf_search", "description": "Search with BM25 or optional semantic and hybrid retrieval." },
     { "name": "pdf_search_documents", "description": "Find cited keyword or phrase matches across open PDFs." },
+    { "name": "pdf_search_folder", "description": "Bounded cited search across up to 32 PDF files in an allowed local directory." },
     { "name": "pdf_get_pages", "description": "Retrieve cited page elements under explicit modes and budgets." },
     { "name": "pdf_get_element", "description": "Resolve one element in an exact extraction generation." },
     { "name": "pdf_render_page", "description": "Render a bounded page or crop as inline image content or an immutable resource." },
+    { "name": "pdf_verify_claim", "description": "Verify a factual or quantitative claim against cited PDF elements and return a signed HMAC-SHA256 attestation." },
     { "name": "pdf_close", "description": "Release an active document and optionally delete its cache generation." }
   ],
   "keywords": ["pdf", "mcp", "retrieval", "local-first"],
