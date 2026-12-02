@@ -2,7 +2,7 @@
 
 Local PDF MCP server for cited search, tables, and OCR.
 
-[**Try the demo**](#see-it-work-before-installing) · [**Install v3.3.0**](#install-v330-on-windows)
+[**Try the demo**](#see-it-work-before-installing) · [**Install v3.3.1**](#install-v331-on-windows)
 
 Search PDFs from a Model Context Protocol (MCP) client and retrieve the pages, table cells, or image crops that support an answer. Each citation identifies the source page and can include a bounding box so you can check the evidence in the PDF.
 
@@ -21,12 +21,12 @@ npm ci
 node examples/demo-verified-citations.mjs
 ```
 
-## Install v3.3.0 on Windows
+## Install v3.3.1 on Windows
 
 Install Node.js 22 or 24, then open a regular **Command Prompt (`cmd.exe`)** (no administrator prompt or repo checkout needed). The server denies local file access until you pass at least one `--allow-root` folder. Replace `C:\Users\You\Documents\My PDFs` with your PDF folder (paths with spaces work inside quotes; do not add a trailing `\` before the closing quote).
 
 ```cmd
-npm install -g "https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/pdf-decompiler-mcp-3.3.0.tgz"
+npm install -g "https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.1/pdf-decompiler-mcp-3.3.1.tgz"
 ```
 
 After registration, your client starts the server automatically when needed — no terminal needs to stay open.
@@ -65,7 +65,7 @@ Or merge this entry into the existing `"mcpServers"` object in `%USERPROFILE%\.g
 claude mcp add pdf-decompiler-mcp -- pdf-decompiler-mcp.cmd --allow-root "C:\Users\You\Documents\My PDFs"
 ```
 
-**Claude Desktop.** Download the [Windows x64 MCPB preview](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.0/pdf-decompiler-mcp-3.3.0.mcpb), install it under **Settings → Desktop app → Extensions → Advanced settings → Install Extension**, and choose only the PDF folders it needs. The bundle passed automated Windows unpack, `doctor`, and stdio checks. Manual Codex Desktop, Antigravity Desktop, and Claude Desktop UI checks and clean-machine MCPB validation remain pending. [Client compatibility and test steps](docs/CLIENT-COMPATIBILITY.md)
+**Claude Desktop.** Download the [Windows x64 MCPB preview](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/download/v3.3.1/pdf-decompiler-mcp-3.3.1.mcpb), install it under **Settings → Desktop app → Extensions → Advanced settings → Install Extension**, and choose only the PDF folders it needs. The bundle passed automated Windows unpack, `doctor`, and stdio checks. Manual Codex Desktop, Antigravity Desktop, and Claude Desktop UI checks and clean-machine MCPB validation remain pending. [Client compatibility and test steps](docs/CLIENT-COMPATIBILITY.md)
 
 Optional preflight check in Command Prompt:
 
@@ -73,7 +73,7 @@ Optional preflight check in Command Prompt:
 pdf-decompiler-mcp.cmd doctor --cache-mode none --allow-root "C:\Users\You\Documents\My PDFs"
 ```
 
-For other setups, follow the clone and install steps above and start the server with `node src/index.mjs --allow-root <directory>`. Windows Node 22 and 24 are the release targets. Linux and macOS receive best-effort CI coverage. [Release downloads and checksums](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.0)
+For other setups, follow the clone and install steps above and start the server with `node src/index.mjs --allow-root <directory>`. Windows Node 22 and 24 are the release targets. Linux and macOS receive best-effort CI coverage. [Release downloads and checksums](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.1)
 
 ## Search, read, and verify PDFs
 
