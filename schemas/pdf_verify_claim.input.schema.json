@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "documentId": {
+      "description": "Identifier derived from the exact PDF bytes. Optional when source is provided.",
+      "type": "string",
+      "pattern": "^doc_[a-f0-9]{64}$"
+    },
+    "extractionFingerprint": {
+      "description": "Exact extraction generation to resolve. Optional when source is provided.",
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "source": {
+      "description": "One-shot local path or HTTPS URL. Opens and reuses a session handle automatically when documentId is omitted.",
+      "type": "string",
+      "minLength": 1
+    },
+    "claim": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "The factual statement or quantitative claim to verify against the cited PDF elements."
+    },
+    "elementIds": {
+      "minItems": 1,
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Canonical element IDs cited as evidence for the claim."
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "deterministic",
+        "jev",
+        "local-onnx",
+        "gemini-decisions",
+        "openai-compat"
+      ]
+    },
+    "threshold": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 0.99
+    }
+  },
+  "required": [
+    "claim",
+    "elementIds"
+  ],
+  "additionalProperties": false,
+  "$id": "https://github.com/noobieisgod/PDF-Decompiler-MCP/schemas/pdf_verify_claim.input.schema.json"
+}

@@ -8,7 +8,7 @@ import { createServer } from '../src/server/create-server.mjs';
 import { buildSyntheticPdf } from './fixtures/generate-fixtures.mjs';
 import { temporaryConfig } from './helpers.mjs';
 
-const TOOL_NAMES = ['pdf_open', 'pdf_document_info', 'pdf_search', 'pdf_search_documents', 'pdf_get_pages', 'pdf_get_element', 'pdf_render_page', 'pdf_close'];
+const TOOL_NAMES = ['pdf_open', 'pdf_document_info', 'pdf_search', 'pdf_search_documents', 'pdf_search_folder', 'pdf_get_pages', 'pdf_get_element', 'pdf_render_page', 'pdf_verify_claim', 'pdf_close'];
 
 async function connected(t) {
     const { root, config } = await temporaryConfig(null, { cacheMode: 'persistent' });

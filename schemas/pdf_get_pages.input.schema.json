@@ -3,14 +3,19 @@
   "type": "object",
   "properties": {
     "documentId": {
+      "description": "Identifier derived from the exact PDF bytes. Optional when source is provided.",
       "type": "string",
-      "pattern": "^doc_[a-f0-9]{64}$",
-      "description": "Identifier derived from the exact PDF bytes."
+      "pattern": "^doc_[a-f0-9]{64}$"
     },
     "extractionFingerprint": {
+      "description": "Exact extraction generation to resolve. Optional when source is provided.",
       "type": "string",
-      "pattern": "^[a-f0-9]{64}$",
-      "description": "Exact extraction generation to resolve."
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "source": {
+      "description": "One-shot local path or HTTPS URL. Opens and reuses a session handle automatically when documentId is omitted.",
+      "type": "string",
+      "minLength": 1
     },
     "pages": {
       "minItems": 1,
@@ -89,6 +94,14 @@
         "full"
       ]
     },
+    "detail": {
+      "description": "For structured output: compact strips null/default fields to save ~50% tokens.",
+      "type": "string",
+      "enum": [
+        "compact",
+        "full"
+      ]
+    },
     "citationDetail": {
       "description": "For Markdown only. Compact references inherit documentId and extractionFingerprint from the response envelope.",
       "type": "string",
@@ -148,10 +161,6 @@
       "additionalProperties": false
     }
   },
-  "required": [
-    "documentId",
-    "extractionFingerprint"
-  ],
   "additionalProperties": false,
   "$id": "https://github.com/noobieisgod/PDF-Decompiler-MCP/schemas/pdf_get_pages.input.schema.json"
 }

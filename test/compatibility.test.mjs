@@ -8,7 +8,7 @@ test('automated SDK client compatibility covers discovery, schemas, structured o
     const doc = `doc_${'d'.repeat(64)}`;
     const generation = 'e'.repeat(64);
     const manager = new Proxy({}, { get: () => async args => ({
-        schemaVersion: '3.0.0', canonicalFormatVersion: CANONICAL_FORMAT_VERSION, extractionRevision: EXTRACTION_REVISION,
+        schemaVersion: '4.0.0', canonicalFormatVersion: CANONICAL_FORMAT_VERSION, extractionRevision: EXTRACTION_REVISION,
         documentId: args.documentId || doc, extractionFingerprint: args.extractionFingerprint || generation,
         pdfSha256: 'f'.repeat(64), dependencyFingerprint: '1'.repeat(64), metadata: {}, outline: [], totalPages: 1,
         processedPages: 1, partial: null, pages: [], warnings: [], createdAt: '2026-08-01T00:00:00.000Z',
@@ -22,9 +22,9 @@ test('automated SDK client compatibility covers discovery, schemas, structured o
     await server.connect(serverTransport);
     const client = new Client({ name: 'compatibility-test', version: '2.0.0' });
     await client.connect(clientTransport);
-    assert.equal((await client.listTools()).tools.length, 8);
+    assert.equal((await client.listTools()).tools.length, 10);
     const result = await client.callTool({ name: 'pdf_document_info', arguments: { documentId: doc, extractionFingerprint: generation } });
-    assert.equal(result.structuredContent.schemaVersion, '3.0.0');
+    assert.equal(result.structuredContent.schemaVersion, '4.0.0');
     await client.close();
     await server.close();
 });

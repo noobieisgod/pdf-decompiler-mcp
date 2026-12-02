@@ -61,6 +61,32 @@ export async function resolveLocalPdf(source, config) {
     return { path: resolved, size: stat.size };
 }
 
+export async function resolveLocalDirectory(folder, config) {
+    if (typeof folder !== 'string' || !folder || folder.includes('\0')) throw new PdfDecompilerError('path_denied', 'The local folder path is invalid.');
+    if (process.platform === 'win32' && WINDOWS_DEVICE.test(folder)) {
+        throw new PdfDecompilerError('path_denied', 'Device and special paths are not allowed.');
+    }
+    const isUnc = process.platform === 'win32' && /^\\\\/.test(folder);
+    if (isUnc && !config.allowUnc) throw new PdfDecompilerError('path_denied', 'UNC paths are disabled.');
+    const resolved = await fs.realpath(path.resolve(folder)).catch(() => {
+        throw new PdfDecompilerError('source_not_found', 'The local folder does not exist.');
+    });
+    if (process.platform !== 'win32' && POSIX_SPECIAL_ROOTS.some(root => inside(root, resolved))) {
+        throw new PdfDecompilerError('path_denied', 'Device and special filesystem paths are not allowed.');
+    }
+    const stat = await fs.stat(resolved);
+    if (!stat.isDirectory()) throw new PdfDecompilerError('path_denied', 'The target must be a directory.');
+    const denyRoots = (await Promise.all(config.denyRoots.map(canonicalRoot))).filter(Boolean);
+    if (denyRoots.some(root => inside(root, resolved))) throw new PdfDecompilerError('path_denied', 'The local folder is denied by policy.');
+    if (!config.unrestrictedLocalAccess) {
+        const allowRoots = (await Promise.all(config.allowRoots.map(canonicalRoot))).filter(Boolean);
+        if (!allowRoots.some(root => inside(root, resolved))) {
+            throw new PdfDecompilerError('path_denied', 'The local folder is outside configured allow roots.');
+        }
+    }
+    return resolved;
+}
+
 const blockedAddresses = new net.BlockList();
 for (const [network, prefix] of [
     ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],

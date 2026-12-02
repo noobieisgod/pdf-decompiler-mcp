@@ -334,3 +334,21 @@ Chronological record of substantive autonomous engineering sessions across agent
   - `src/extract/router.mjs`, `src/extract/images.mjs`, `src/extract/page-processor.mjs`, `src/extract/document.mjs`: Evaluated `scan_like` before `visual` (fixing stamped scans with 1–10 native words), added CJK-aware `wordCount`, replaced `unionBBoxes` `rasterCoverage` with 32×32 occupancy grid, tracked `setFillGray`/`setFillCMYKColor` white backgrounds, capped `vectorBounds` at 2,048, replaced throwaway PNG encode in `renderPageCanvas` with sampled-grid blank check, skipped `resolveObjAsync` stalls on `inline-*`/`repeat-*`, enabled `mixed` visualType OCR recovery & 0-confidence retry, skipped redundant 2nd `buildTextBlocks`, replaced per-page `JSON.stringify` byte counting with arithmetic estimator.
   - `src/extract/text.mjs`, `src/extract/headers-footers.mjs`, `src/extract/vector-lattice-tables.mjs`, `src/extract/ocr-tables.mjs`, `src/backend/mupdf-runtime.mjs`, `src/model/canonical.mjs` (`EXTRACTION_REVISION = 40`): Guarded in-column headings from slicing adjacent columns while preserving full-width/TOC dividers, replaced non-transitive sorts with strict `yTop || x`, upgraded proportional `headers-footers` zones + `yBottom` + Roman numerals, preserved remapped `rowSpan` on empty-row pruning, added accounting negative & currency regex support + `mergeCurrencyOnlyColumns` (`$` + `88,136` → `$ 88,136`), and composited MuPDF RGBA pixmaps onto opaque white (`pixmap.clear(255)`).
 - **Validation:** Added `test/phase2-regressions.test.mjs` (4 tests). Passed `npm run schemas:generate`, `npm run check`, `npm run docs:check`, `npm test` (`140` passed, `0` failed, `15` skips), live `PDF_DECOMPILER_TEST_OCR=1 npm run test:ocr` (`22/22` passed), and `npm run test:local-pdfs` (`Heavy Test One.pdf` 94pp in `7.29 s`).
+
+---
+
+## 2026-12-03 — Phase 3: Retrieval Overhaul, v4.0 MCP Surface & Verifiable Claim Gate
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon)
+- **Starting commit:** `9c5adc0` (Phase 2, `rev 40`)
+- **Objective:** Upgrade BM25 to an inverted postings index and semantic cache to packed binary `Float32Array`, cut the v4.0 MCP schema (`SCHEMA_VERSION = 4.0.0`) with one-shot `source` paths, `pdf_search_folder`, `roots/list`, and `hidden_text_suspected` diagnostics, and ship the two-stage Verifiable Claim Gate (`pdf_verify_claim`, HMAC-SHA256 attestations, live TypeSafe AI Jev + pluggable adapters, Stop Hook).
+- **Key files added/changed:**
+  - Retrieval & cache: `src/search/bm25.mjs` (`BM25_INDEX_VERSION = 5`), `src/search/semantic.mjs`, `src/cache/cache-manager.mjs`.
+  - Verifiable Claim Gate: `src/verify/attestation.mjs`, `src/verify/deterministic.mjs`, `src/verify/providers/jev.mjs`, `src/verify/providers/adapters.mjs`, `src/verify/claim-gate.mjs`, `src/verify/index.mjs`, `examples/hooks/verify-claims-hook.mjs`.
+  - v4.0 MCP surface & diagnostics: `src/model/canonical.mjs`, `src/config/runtime.mjs`, `src/security/source.mjs`, `src/server/schemas.mjs`, `src/server/create-server.mjs`, `src/runtime/document-manager.mjs`, `src/extract/page-processor.mjs`, `scripts/generate-schemas.mjs`, `schemas/*.json`.
+  - Tests & benchmark: `test/verify-claim-gate.test.mjs`, `test/v4-ergonomics.test.mjs`, `test/verify-jev-live.test.mjs`, `docs/VERIFICATION-BENCHMARK.md`.
+- **Verified results:**
+  - `npm run schemas:generate`, `npm run check`, `npm run docs:check` (34 Markdown files): PASS.
+  - `npm test`: `149` passed, `0` failed, `16` skipped.
+  - Live TypeSafe AI Jev benchmark (`PDF_DECOMPILER_TEST_JEV=1 node --test test/verify-jev-live.test.mjs`): `12/12` passed (`100%` precision/recall across 4 positive controls + 8 negative traps: wrong year, wrong unit billions/thousands, wrong scope segment vs consolidated, accounting-negative sign flip, miscomputed ratio, swapped entity, unsupported extrapolation; `5/8` negative controls short-circuited in Stage 1 in `0–1 ms` / `0` tokens; `7` Stage 2 calls via `jev-1.14.0` in `153–209 ms` each, `4,160` total tokens).
+- **Next action:** Execute Phase 4 — pure-Node `onnxruntime-node` PP-OCR + Apache-2.0 PDFium WASM / PDF.js vector backend migration gated on frozen 90-PDF native olmOCR held-out parity (`>= rev 39`).

@@ -11,7 +11,8 @@ import { BM25_INDEX_VERSION, BM25_SEARCH_REVISION, buildBm25, citeMatchingTableC
 import { MARKDOWN_FORMAT_VERSION, MARKDOWN_SERIALIZER_REVISION, serializeElementMarkdown, serializePagedMarkdown } from '../markdown/serializer.mjs';
 import { getFullMarkdownExport, markdownResourceUri } from '../markdown/export.mjs';
 import { buildSemanticIndex, createEmbedder, reciprocalRankFusion, searchSemantic } from '../search/semantic.mjs';
-import { loadPdfSource } from '../security/source.mjs';
+import { loadPdfSource, resolveLocalDirectory } from '../security/source.mjs';
+import { verifyClaimAgainstElements } from '../verify/claim-gate.mjs';
 import { applyFairPageBudget, applyResultBudget, estimatedTokensForBytes, HARD_BUDGET, normalizePageOrder, resolveBudget } from './budget.mjs';
 import { CursorCodec } from './cursor.mjs';
 import { selectTable } from './table-selection.mjs';
@@ -119,6 +120,45 @@ function compactTable(table) {
     };
 }
 
+function compactStructuredElement(element) {
+    if (element.type === 'block') {
+        const out = {
+            id: element.id,
+            type: 'block',
+            page: element.page,
+            readingOrder: element.readingOrder,
+            role: element.role,
+            text: element.text,
+            bbox: element.bbox,
+        };
+        if (element.headingLevel !== null) out.headingLevel = element.headingLevel;
+        if (element.listKind !== null) {
+            out.listKind = element.listKind;
+            out.listLevel = element.listLevel;
+            if (element.listOrdinal !== null) out.listOrdinal = element.listOrdinal;
+        }
+        if (element.codeLanguage !== null) out.codeLanguage = element.codeLanguage;
+        if (element.textSource !== 'native') out.textSource = element.textSource;
+        if (element.ocrSource !== null) out.ocrSource = element.ocrSource;
+        return out;
+    }
+    if (element.type === 'table') {
+        return {
+            id: element.id,
+            type: 'table',
+            page: element.page,
+            readingOrder: element.readingOrder,
+            bbox: element.bbox,
+            rows: element.rows,
+            totalRows: element.totalRows,
+            totalColumns: element.totalColumns,
+            headerRows: element.headerRows,
+            ...(element.preview ? { preview: element.preview } : {}),
+        };
+    }
+    return element;
+}
+
 function buildBm25Safely(model, debug = false) {
     try {
         return buildBm25(model);
@@ -165,9 +205,64 @@ export class DocumentManager {
         this.currentGeneration = new Map();
         this.closedStates = new Set();
         this.closedHandles = new Map();
+        this.handleToStateKey = new Map();
+        this.sourceRefCache = new Map();
         this.openLocks = new Map();
         this.sharedEmbedder = null;
         this.closing = false;
+    }
+
+    registerWorkspaceRoots(roots) {
+        if (!Array.isArray(roots) || !roots.length) return;
+        const existing = new Set((this.config.allowRoots || []).map(r => path.resolve(r)));
+        for (const root of roots) {
+            if (typeof root !== 'string' || !root) continue;
+            const resolved = path.resolve(root);
+            if (!existing.has(resolved)) {
+                existing.add(resolved);
+                this.config.allowRoots.push(resolved);
+            }
+        }
+    }
+
+    async resolveDocumentReference(args) {
+        if (args.documentId && args.extractionFingerprint) {
+            return {
+                documentId: args.documentId,
+                extractionFingerprint: args.extractionFingerprint,
+            };
+        }
+        if (args.documentId && !args.extractionFingerprint) {
+            throw new PdfDecompilerError('missing_extraction_fingerprint', 'extractionFingerprint is required when passing documentId.');
+        }
+        if (args.source) {
+            const cached = this.sourceRefCache.get(args.source);
+            if (cached) {
+                const state = this.states.get(stateKey(cached.documentId, cached.extractionFingerprint));
+                if (state && !state.closing && state.handles.has(cached.sourceId)) {
+                    return {
+                        documentId: cached.documentId,
+                        extractionFingerprint: cached.extractionFingerprint,
+                        _envelopeDocumentId: cached.documentId,
+                        _envelopeExtractionFingerprint: cached.extractionFingerprint,
+                    };
+                }
+                this.sourceRefCache.delete(args.source);
+            }
+            const opened = await this.open({ source: args.source });
+            this.sourceRefCache.set(args.source, {
+                documentId: opened.documentId,
+                extractionFingerprint: opened.extractionFingerprint,
+                sourceId: opened.sourceId,
+            });
+            return {
+                documentId: opened.documentId,
+                extractionFingerprint: opened.extractionFingerprint,
+                _envelopeDocumentId: opened.documentId,
+                _envelopeExtractionFingerprint: opened.extractionFingerprint,
+            };
+        }
+        throw new PdfDecompilerError('invalid_input', 'Provide either documentId + extractionFingerprint, or source.');
     }
 
     async init() {
@@ -254,9 +349,11 @@ export class DocumentManager {
     }
 
     addSourceHandle(state, descriptor) {
+        const key = stateKey(state.model.documentId, state.model.extractionFingerprint);
         state.handles.set(descriptor.sourceId, descriptor);
+        this.handleToStateKey.set(descriptor.sourceId, key);
         this.closedHandles.delete(descriptor.sourceId);
-        this.closedStates.delete(stateKey(state.model.documentId, state.model.extractionFingerprint));
+        this.closedStates.delete(key);
         return descriptor;
     }
 
@@ -483,7 +580,8 @@ export class DocumentManager {
     }
 
     async documentInfo(args) {
-        return this.withOperation(args.documentId, args.extractionFingerprint, async state => {
+        const ref = await this.resolveDocumentReference(args);
+        return this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
         const counts = { block: 0, table: 0, figure: 0, annotation: 0, link: 0 };
         let tableRows = 0;
         let tableCells = 0;
@@ -519,12 +617,13 @@ export class DocumentManager {
     }
 
     async search(args) {
-        return this.withOperation(args.documentId, args.extractionFingerprint, async state => {
+        const ref = await this.resolveDocumentReference(args);
+        return this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
         const model = state.model;
         const { elements } = state.indexes;
         const strategy = args.strategy || 'full_text';
         const granularity = args.granularity || 'element';
-        const compactCitations = args.citationDetail === 'compact';
+        const compactCitations = args.citationDetail !== 'full';
         if (granularity === 'page' && strategy !== 'full_text' && strategy !== 'phrase') {
             throw new PdfDecompilerError('invalid_input', 'Page granularity supports full-text and phrase search.');
         }
@@ -600,6 +699,7 @@ export class DocumentManager {
             });
         }
         return {
+            ...(ref._envelopeDocumentId ? { _envelopeDocumentId: ref._envelopeDocumentId, _envelopeExtractionFingerprint: ref._envelopeExtractionFingerprint } : {}),
             query: args.query,
             strategy,
             ...(granularity === 'page' ? { granularity } : {}),
@@ -630,6 +730,8 @@ export class DocumentManager {
         return this.withOperations(states, async () => {
             const models = states.map(state => state.model);
             const strategy = args.strategy || 'full_text';
+            const granularity = args.granularity || 'element';
+            const compactCitations = args.citationDetail !== 'full';
             const budget = resolveBudget(args.budget);
             const cursor = {
                 documentId: null,
@@ -637,12 +739,13 @@ export class DocumentManager {
                 operation: 'pdf_search_documents',
                 argumentsValue: {
                     queryDigest: fingerprint(args.query.normalize('NFKC')), bm25Version: BM25_INDEX_VERSION, searchRevision: BM25_SEARCH_REVISION, strategy, budget,
+                    ...(granularity === 'page' ? { granularity } : {}),
+                    ...(compactCitations ? { citationDetail: 'compact' } : {}),
                     scope: models.map((model, index) => [keys[index], model.partial ? model.pages.map(page => page.number) : null]),
                     elementTypes: args.elementTypes || null,
                 },
             };
             const start = args.cursor ? this.cursors.decode(args.cursor, cursor) : 0;
-            // Hold each document lease through its index load. Load sequentially to bound I/O.
             const indexes = [];
             for (const state of states) {
                 indexes.push(await this.bm25ForSearch(state));
@@ -653,11 +756,17 @@ export class DocumentManager {
             const identity = ({ citation }) => stateKey(citation.documentId, citation.extractionFingerprint);
             const elementsByDocument = new Map(states.map((state, index) => [keys[index], state.indexes.elements]));
             const terms = tokenize(args.query);
-            const results = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', elementTypes: args.elementTypes });
+            const results = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', granularity, elementTypes: args.elementTypes });
             const bounded = applyResultBudget(results, searchSelectionBudget(args, budget), start, {
                 pageKey: item => `${identity(item)}:${item.page}`,
                 omissionId: item => `${identity(item)}:${item.id}`,
-                prepare: result => citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase'),
+                prepare: result => {
+                    const hit = citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase');
+                    if (!compactCitations) return hit;
+                    const { citation, citations, ...evidence } = hit;
+                    const extras = citations?.filter(value => value !== citation);
+                    return { ...evidence, citation, ...(extras?.length ? { citations: extras } : {}) };
+                },
             });
             if (bounded.nextOffset === start) {
                 throw new PdfDecompilerError('response_budget_exceeded', 'The next search result exceeds the budget. Use a larger budget and restart the search.');
@@ -669,8 +778,11 @@ export class DocumentManager {
             const nextCursor = bounded.nextOffset === null ? null : this.cursors.encode({ ...cursor, position: bounded.nextOffset });
             const documentComplete = models.every(completeDocument);
             return {
-                query: args.query, strategy, documents, results: bounded.items,
-                citations: dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
+                query: args.query, strategy,
+                ...(granularity === 'page' ? { granularity } : {}),
+                ...(compactCitations ? { citationDetail: 'compact' } : {}),
+                documents, results: bounded.items,
+                citations: compactCitations ? [] : dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
                 warnings: documents.some(document => document.unprocessedPages || document.uncertainPages)
                     ? [{ code: 'search_text_coverage_incomplete', message: 'Some pages were unprocessed or may contain unread text. Check each document’s coverage.' }] : [],
                 omissions: bounded.omissions,
@@ -681,8 +793,121 @@ export class DocumentManager {
         });
     }
 
+    async searchFolder(args) {
+        if (this.closing) throw new PdfDecompilerError('closed_document', 'The document manager is closing.');
+        const folderPath = await resolveLocalDirectory(args.folder, this.config);
+        const maxFiles = Math.min(32, Math.max(1, args.maxFiles || 16));
+        const recursive = Boolean(args.recursive);
+        const pdfFiles = [];
+        const skippedFiles = [];
+        const collect = async dir => {
+            const entries = (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
+                .sort((a, b) => a.name.localeCompare(b.name));
+            for (const entry of entries) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    if (recursive && pdfFiles.length < maxFiles) await collect(full);
+                } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.pdf')) {
+                    if (pdfFiles.length < maxFiles) pdfFiles.push(full);
+                    else skippedFiles.push({ file: path.relative(folderPath, full), reason: 'max_files_limit' });
+                }
+            }
+        };
+        await collect(folderPath);
+        const openedRefs = [];
+        const searchedFiles = [];
+        for (const file of pdfFiles) {
+            try {
+                const ref = await this.resolveDocumentReference({ source: file });
+                openedRefs.push({ ...ref, file, label: path.relative(folderPath, file) });
+                searchedFiles.push(path.relative(folderPath, file));
+            } catch (error) {
+                skippedFiles.push({ file: path.relative(folderPath, file), reason: error.code || 'open_failed' });
+            }
+        }
+        const strategy = args.strategy || 'full_text';
+        const granularity = args.granularity || 'element';
+        const compactCitations = args.citationDetail !== 'full';
+        const budget = resolveBudget(args.budget);
+        if (!openedRefs.length) {
+            return {
+                folder: folderPath,
+                query: args.query,
+                strategy,
+                ...(granularity === 'page' ? { granularity } : {}),
+                ...(compactCitations ? { citationDetail: 'compact' } : {}),
+                searchedFiles,
+                skippedFiles,
+                documents: [],
+                results: [],
+                citations: [],
+                warnings: [],
+                omissions: [],
+                budget: { configured: budget, usage: { responseBytes: 0, estimatedTokens: 0 }, estimators: { text: 'utf8_bytes_divided_by_4' } },
+                nextCursor: null,
+                completion: { documentComplete: true, requestedScopeComplete: true, resultComplete: true },
+            };
+        }
+        const uniqueStates = [];
+        const seenKeys = new Set();
+        const labelByKey = new Map();
+        for (const ref of openedRefs) {
+            const key = stateKey(ref.documentId, ref.extractionFingerprint);
+            if (seenKeys.has(key)) continue;
+            const state = this.states.get(key);
+            if (!state || state.closing) continue;
+            seenKeys.add(key);
+            uniqueStates.push(state);
+            labelByKey.set(key, ref.label);
+        }
+        return this.withOperations(uniqueStates, async () => {
+            const indexes = [];
+            for (const state of uniqueStates) indexes.push(await this.bm25ForSearch(state));
+            const identity = ({ citation }) => stateKey(citation.documentId, citation.extractionFingerprint);
+            const elementsByDocument = new Map(uniqueStates.map(state => [stateKey(state.model.documentId, state.model.extractionFingerprint), state.indexes.elements]));
+            const terms = tokenize(args.query);
+            const rawResults = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', granularity, elementTypes: args.elementTypes });
+            const bounded = applyResultBudget(rawResults, searchSelectionBudget(args, budget), 0, {
+                pageKey: item => `${identity(item)}:${item.page}`,
+                omissionId: item => `${identity(item)}:${item.id}`,
+                prepare: result => {
+                    const hit = citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase');
+                    if (!compactCitations) return hit;
+                    const { citation, citations, ...evidence } = hit;
+                    const extras = citations?.filter(value => value !== citation);
+                    return { ...evidence, citation, ...(extras?.length ? { citations: extras } : {}) };
+                },
+            });
+            const documents = uniqueStates.map(state => {
+                const { documentId, extractionFingerprint } = state.model;
+                const { unprocessedPages, uncertainPages } = textCoverage(state.model);
+                return { documentId, extractionFingerprint, sourceLabel: labelByKey.get(stateKey(documentId, extractionFingerprint)) || documentId, unprocessedPages, uncertainPages };
+            });
+            const documentComplete = uniqueStates.every(state => completeDocument(state.model));
+            return {
+                folder: folderPath,
+                query: args.query,
+                strategy,
+                ...(granularity === 'page' ? { granularity } : {}),
+                ...(compactCitations ? { citationDetail: 'compact' } : {}),
+                searchedFiles,
+                skippedFiles,
+                documents,
+                results: bounded.items,
+                citations: compactCitations ? [] : dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
+                warnings: documents.some(d => d.unprocessedPages || d.uncertainPages)
+                    ? [{ code: 'search_text_coverage_incomplete', message: 'Some pages were unprocessed or may contain unread text.' }] : [],
+                omissions: bounded.omissions,
+                budget: { configured: budget, usage: bounded.usage, estimators: { text: 'utf8_bytes_divided_by_4' } },
+                nextCursor: null,
+                completion: { documentComplete, requestedScopeComplete: skippedFiles.length === 0 && documentComplete, resultComplete: bounded.nextOffset === null },
+            };
+        });
+    }
+
     async getPages(args) {
-        return this.withOperation(args.documentId, args.extractionFingerprint, async state => {
+        const ref = await this.resolveDocumentReference(args);
+        return this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
         const restored = args.cursor ? this.cursors.decode(args.cursor, {
             documentId: state.model.documentId,
             extractionFingerprint: state.model.extractionFingerprint,
@@ -697,6 +922,7 @@ export class DocumentManager {
         const requested = new Set(requestedPages);
         const mode = args.mode || restoredArguments?.mode || 'balanced';
         const outputFormat = args.outputFormat || restoredArguments?.outputFormat || 'structured';
+        const detail = args.detail || restoredArguments?.detail || 'full';
         const tableDetail = args.tableDetail || restoredArguments?.tableDetail || (outputFormat === 'markdown' ? 'compact' : 'full');
         const compactCitations = (args.citationDetail || restoredArguments?.citationDetail) === 'compact';
         if (compactCitations && outputFormat !== 'markdown') throw new PdfDecompilerError('invalid_input', 'Compact citations require Markdown output.');
@@ -708,6 +934,7 @@ export class DocumentManager {
             pages: requestedPages,
             mode,
             outputFormat,
+            ...(detail !== 'full' ? { detail } : {}),
             tableDetail,
             ...(compactCitations ? { citationDetail: 'compact' } : {}),
             includeElementTypes: includeElementTypes || null,
@@ -741,10 +968,11 @@ export class DocumentManager {
             estimatedTokens: Math.min(resolvedBudget.estimatedTokens, Math.floor((args._wireEstimatedTokens ?? resolvedBudget.estimatedTokens) * 0.65)),
         };
         const bounded = applyFairPageBudget(pageItems, preCapBudget, position, element => {
-            const value = element.type === 'table' && tableDetail === 'compact' ? compactTable(element) : element;
-            const fragment = outputFormat === 'markdown' ? serializeElementMarkdown(value, { tableDetail }) : null;
+            const sized = element.type === 'table' && tableDetail === 'compact' ? compactTable(element) : element;
+            const value = outputFormat === 'structured' && detail === 'compact' ? compactStructuredElement(sized) : sized;
+            const fragment = outputFormat === 'markdown' ? serializeElementMarkdown(sized, { tableDetail }) : null;
             const bytes = Buffer.byteLength(fragment ?? JSON.stringify(value));
-            const citation = compactCitations ? citationRef(value.citation) : value.citation;
+            const citation = compactCitations ? citationRef(sized.citation) : sized.citation;
             const citationBytes = Buffer.byteLength(JSON.stringify(citation));
             const totalFragmentBytes = Math.ceil(bytes * 1.15) + citationBytes + 256;
             return {
@@ -752,9 +980,9 @@ export class DocumentManager {
                 bytes: totalFragmentBytes,
                 tokens: estimatedTokensForBytes(bytes),
                 counts: {
-                    textBlocks: value.type === 'block' ? 1 : 0,
-                    tables: value.type === 'table' ? 1 : 0,
-                    figures: value.type === 'figure' ? 1 : 0,
+                    textBlocks: sized.type === 'block' ? 1 : 0,
+                    tables: sized.type === 'table' ? 1 : 0,
+                    figures: sized.type === 'figure' ? 1 : 0,
                 },
             };
         });
@@ -773,7 +1001,7 @@ export class DocumentManager {
         });
         const resourceUris = dedupe([
             ...(completeDocument(state.model) ? [markdownResourceUri(state.model)] : []),
-            ...selected.filter(element => element.type === 'figure').map(element => element.asset.uri),
+            ...selected.filter(element => element.type === 'figure' && element.asset?.uri).map(element => element.asset.uri),
         ]);
         const data = outputFormat === 'markdown' ? {
             outputFormat,
@@ -785,12 +1013,14 @@ export class DocumentManager {
         } : {
             outputFormat,
             mode,
+            ...(detail !== 'full' ? { detail } : {}),
             pages: requestedPages,
             elements: selected,
         };
         return {
+            ...(ref._envelopeDocumentId ? { _envelopeDocumentId: ref._envelopeDocumentId, _envelopeExtractionFingerprint: ref._envelopeExtractionFingerprint } : {}),
             ...data,
-            citations: compactCitations ? [] : selected.map(item => item.citation),
+            citations: compactCitations ? [] : bounded.items.map(item => item.citation),
             warnings: summarizePageWarnings(state.model.pages.filter(page => requested.has(page.number))),
             omissions: dedupe([...bounded.omissions, ...relationshipOmissions]),
             budget: { configured: resolvedBudget, usage: bounded.usage, estimators: { text: 'utf8_bytes_divided_by_4', response: 'bounded_fragment_preflight_then_exact_wire_serialization' } },
@@ -805,19 +1035,20 @@ export class DocumentManager {
     }
 
     async getElement(args) {
-        if (!args.extractionFingerprint) throw new PdfDecompilerError('missing_extraction_fingerprint', 'pdf_get_element requires extractionFingerprint.');
-        const current = this.currentGeneration.get(args.documentId);
-        if (current && current !== args.extractionFingerprint && !this.states.has(stateKey(args.documentId, args.extractionFingerprint))) {
+        const ref = await this.resolveDocumentReference(args);
+        const current = this.currentGeneration.get(ref.documentId);
+        if (current && current !== ref.extractionFingerprint && !this.states.has(stateKey(ref.documentId, ref.extractionFingerprint))) {
             throw new PdfDecompilerError('stale_reference', 'The element reference belongs to a different extraction generation.');
         }
         try {
-            return await this.withOperation(args.documentId, args.extractionFingerprint, async state => {
+            return await this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
                 const element = state.indexes.elements.get(args.elementId);
                 if (!element) throw new PdfDecompilerError('stale_reference', 'The element does not exist in the requested extraction generation.');
                 if (element.type !== 'table') {
                     if (args.tableSelection) throw new PdfDecompilerError('TABLE_SELECTION_NOT_APPLICABLE', 'tableSelection is valid only for table elements.');
                     if (args.cursor) throw new PdfDecompilerError('changed_cursor_arguments', 'This element does not use a continuation cursor.');
                     return {
+                        ...(ref._envelopeDocumentId ? { _envelopeDocumentId: ref._envelopeDocumentId, _envelopeExtractionFingerprint: ref._envelopeExtractionFingerprint } : {}),
                         element,
                         tableSelection: null,
                         citations: [element.citation],
@@ -855,6 +1086,7 @@ export class DocumentManager {
                 const pageElements = state.model.elements.filter(el => el.page === element.page);
                 const tableContext = buildTableContext(element, pageElements);
                 return {
+                    ...(ref._envelopeDocumentId ? { _envelopeDocumentId: ref._envelopeDocumentId, _envelopeExtractionFingerprint: ref._envelopeExtractionFingerprint } : {}),
                     element: selected.element,
                     tableSelection: selected.tableSelection,
                     ...(tableContext ? { tableContext } : {}),
@@ -874,7 +1106,8 @@ export class DocumentManager {
     }
 
     async renderPage(args) {
-        return this.withOperation(args.documentId, args.extractionFingerprint, async state => {
+        const ref = await this.resolveDocumentReference(args);
+        return this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
         const bbox = Array.isArray(args.bbox) ? { x: args.bbox[0], y: args.bbox[1], width: args.bbox[2], height: args.bbox[3] } : args.bbox || null;
         const pageRecord = state.indexes.pages.get(args.page);
         if (!pageRecord) throw new PdfDecompilerError('page_unavailable', 'The page has not been decomposed or does not exist.');
@@ -1004,8 +1237,52 @@ export class DocumentManager {
         }
     }
 
+    async verifyClaim(args) {
+        const ref = await this.resolveDocumentReference(args);
+        return this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
+            const elements = [];
+            for (const elementId of args.elementIds || []) {
+                const element = state.indexes.elements.get(elementId);
+                if (!element) {
+                    throw new PdfDecompilerError('stale_reference', `Cited element "${elementId}" does not exist in this extraction generation.`);
+                }
+                elements.push(element);
+            }
+            const keyring = process.env.PDF_DECOMPILER_ATTESTATION_KEY || this.cache.cursorKeyring();
+            const result = await verifyClaimAgainstElements({
+                claim: args.claim,
+                documentId: state.model.documentId,
+                extractionFingerprint: state.model.extractionFingerprint,
+                elements,
+                allModelElements: state.model.elements,
+                provider: args.provider || 'auto',
+                threshold: args.threshold ?? 0.75,
+                keyring,
+                providerOptions: args._providerOptions || {},
+            });
+            return {
+                ...(ref._envelopeDocumentId ? { _envelopeDocumentId: ref._envelopeDocumentId, _envelopeExtractionFingerprint: ref._envelopeExtractionFingerprint } : {}),
+                ...result,
+                citations: elements.map(el => el.citation),
+                completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true },
+            };
+        });
+    }
+
     async closeDocument(args) {
-        const key = stateKey(args.documentId, args.extractionFingerprint);
+        let key = args.documentId && args.extractionFingerprint
+            ? stateKey(args.documentId, args.extractionFingerprint)
+            : null;
+        if (!key && args.sourceId) {
+            key = this.handleToStateKey.get(args.sourceId) || null;
+            if (!key) {
+                if (this.closedHandles.has(args.sourceId)) throw new PdfDecompilerError('SOURCE_HANDLE_ALREADY_CLOSED', 'The source handle is already closed.');
+                throw new PdfDecompilerError('SOURCE_HANDLE_UNKNOWN', 'The source handle is unavailable.');
+            }
+        }
+        if (!key) {
+            throw new PdfDecompilerError('invalid_input', 'pdf_close requires documentId + extractionFingerprint, or sourceId.');
+        }
         return this.withOpenLock(key, () => this.closeDocumentLocked(args, key));
     }
 
@@ -1030,6 +1307,10 @@ export class DocumentManager {
             throw new PdfDecompilerError('CACHE_GENERATION_IN_USE', 'The extraction generation has active source handles or operations.');
         }
         state.handles.delete(sourceId);
+        this.handleToStateKey.delete(sourceId);
+        for (const [src, entry] of this.sourceRefCache.entries()) {
+            if (entry.sourceId === sourceId) this.sourceRefCache.delete(src);
+        }
         timingMark('handle_release');
         this.closedHandles.set(sourceId, Date.now());
         while (this.closedHandles.size > 1024) this.closedHandles.delete(this.closedHandles.keys().next().value);

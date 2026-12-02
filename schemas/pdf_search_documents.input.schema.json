@@ -39,6 +39,20 @@
         "phrase"
       ]
     },
+    "granularity": {
+      "type": "string",
+      "enum": [
+        "element",
+        "page"
+      ]
+    },
+    "citationDetail": {
+      "type": "string",
+      "enum": [
+        "compact",
+        "full"
+      ]
+    },
     "elementTypes": {
       "type": "array",
       "items": {

@@ -20,6 +20,12 @@ export const DocumentReference = {
     extractionFingerprint: ExtractionFingerprintSchema.describe('Exact extraction generation to resolve.'),
 };
 
+export const DocumentOrSourceReference = {
+    documentId: DocumentIdSchema.optional().describe('Identifier derived from the exact PDF bytes. Optional when source is provided.'),
+    extractionFingerprint: ExtractionFingerprintSchema.optional().describe('Exact extraction generation to resolve. Optional when source is provided.'),
+    source: z.string().min(1).optional().describe('One-shot local path or HTTPS URL. Opens and reuses a session handle automatically when documentId is omitted.'),
+};
+
 const CitationRefSchema = z.object({
     pageId: z.string().regex(/^page:\d+$/),
     elementId: z.string().min(1),
@@ -235,11 +241,11 @@ export const OpenSchema = z.object({
     documentId: DocumentIdSchema.optional(),
     extractionFingerprint: ExtractionFingerprintSchema.optional(),
 });
-export const DocumentInfoSchema = z.object(DocumentReference);
+export const DocumentInfoSchema = z.object(DocumentOrSourceReference);
 export const SearchSchema = z.object({
-    ...DocumentReference, query: z.string().min(1), strategy: z.enum(['full_text', 'semantic', 'hybrid', 'phrase']).optional(),
+    ...DocumentOrSourceReference, query: z.string().min(1), strategy: z.enum(['full_text', 'semantic', 'hybrid', 'phrase']).optional(),
     granularity: z.enum(['element', 'page']).optional().describe('Page results require full_text or phrase and return one cited match per page.'),
-    citationDetail: z.enum(['compact', 'full']).optional().describe('Compact references inherit documentId and extractionFingerprint from the response envelope.'),
+    citationDetail: z.enum(['compact', 'full']).optional().describe('Defaults to compact in v4.0 (inherits documentId and extractionFingerprint from the envelope).'),
     pages: z.array(z.number().int().min(1)).optional(),
     elementTypes: z.array(z.enum(['block', 'table', 'figure', 'annotation', 'link'])).optional(), cursor: z.string().min(1).optional(), budget: BudgetSchema,
 });
@@ -247,15 +253,29 @@ export const SearchDocumentsSchema = z.object({
     documents: z.array(z.object(DocumentReference)).min(2).max(8),
     query: z.string().trim().min(1).max(512),
     strategy: z.enum(['full_text', 'phrase']).optional(),
+    granularity: z.enum(['element', 'page']).optional(),
+    citationDetail: z.enum(['compact', 'full']).optional(),
     elementTypes: SearchSchema.shape.elementTypes,
     cursor: z.string().min(1).optional(),
     budget: BudgetSchema,
 });
+export const SearchFolderSchema = z.object({
+    folder: z.string().min(1).describe('Allowed local directory containing PDF files to search.'),
+    query: z.string().trim().min(1).max(512),
+    strategy: z.enum(['full_text', 'phrase']).optional(),
+    granularity: z.enum(['element', 'page']).optional(),
+    citationDetail: z.enum(['compact', 'full']).optional(),
+    maxFiles: z.number().int().min(1).max(32).optional(),
+    recursive: z.boolean().optional(),
+    elementTypes: SearchSchema.shape.elementTypes,
+    budget: BudgetSchema,
+});
 export const GetPagesSchema = z.object({
-    ...DocumentReference, pages: z.array(z.number().int().min(1)).min(1).optional(), pageRanges: z.array(PageInterval).min(1).optional(),
+    ...DocumentOrSourceReference, pages: z.array(z.number().int().min(1)).min(1).optional(), pageRanges: z.array(PageInterval).min(1).optional(),
     mode: z.enum(['text', 'balanced', 'fidelity']).optional(), includeElementTypes: z.array(z.enum(['block', 'table', 'figure', 'annotation', 'link'])).optional(),
     excludeElementTypes: z.array(z.enum(['block', 'table', 'figure', 'annotation', 'link'])).optional(),
     outputFormat: z.enum(['structured', 'markdown']).optional(), tableDetail: z.enum(['compact', 'full']).optional(),
+    detail: z.enum(['compact', 'full']).optional().describe('For structured output: compact strips null/default fields to save ~50% tokens.'),
     citationDetail: z.enum(['compact', 'full']).optional().describe('For Markdown only. Compact references inherit documentId and extractionFingerprint from the response envelope.'),
     cursor: z.string().min(1).optional(), budget: BudgetSchema,
 });
@@ -263,13 +283,25 @@ export const TableSelectionSchema = z.object({
     rowStart: z.number().int().min(1).optional(), rowEnd: z.number().int().min(1).optional(),
     columnStart: z.number().int().min(1).optional(), columnEnd: z.number().int().min(1).optional(), includeHeaders: z.boolean().optional(),
 });
-export const GetElementSchema = z.object({ ...DocumentReference, elementId: z.string().min(1), tableSelection: TableSelectionSchema.optional(), tableDetail: z.enum(['compact', 'full']).optional(), cursor: z.string().min(1).optional(), budget: BudgetSchema });
+export const GetElementSchema = z.object({ ...DocumentOrSourceReference, elementId: z.string().min(1), tableSelection: TableSelectionSchema.optional(), tableDetail: z.enum(['compact', 'full']).optional(), cursor: z.string().min(1).optional(), budget: BudgetSchema });
 export const RenderPageSchema = z.object({
-    ...DocumentReference, page: z.number().int().min(1), bbox: z.union([BoundingBoxSchema, LegacyBoundingBoxSchema]).optional(),
+    ...DocumentOrSourceReference, page: z.number().int().min(1), bbox: z.union([BoundingBoxSchema, LegacyBoundingBoxSchema]).optional(),
     format: z.enum(['auto', 'png', 'jpeg']).optional(), maxDimension: z.number().int().min(64).max(4096).optional(),
     imageDelivery: z.enum(['auto', 'resource', 'inline']).optional(), budget: BudgetSchema,
 });
-export const CloseSchema = z.object({ ...DocumentReference, sourceId: SourceIdSchema.optional(), deleteCache: z.boolean().optional() });
+export const VerifyClaimSchema = z.object({
+    ...DocumentOrSourceReference,
+    claim: z.string().trim().min(1).max(2000).describe('The factual statement or quantitative claim to verify against the cited PDF elements.'),
+    elementIds: z.array(z.string().min(1)).min(1).max(12).describe('Canonical element IDs cited as evidence for the claim.'),
+    provider: z.enum(['auto', 'deterministic', 'jev', 'local-onnx', 'gemini-decisions', 'openai-compat']).optional(),
+    threshold: z.number().min(0.5).max(0.99).optional(),
+});
+export const CloseSchema = z.object({
+    documentId: DocumentIdSchema.optional(),
+    extractionFingerprint: ExtractionFingerprintSchema.optional(),
+    sourceId: SourceIdSchema.optional(),
+    deleteCache: z.boolean().optional(),
+});
 
 const ErrorDataSchema = z.object({ error: PublicErrorSchema });
 const CacheStatusSchema = z.object({
@@ -288,6 +320,7 @@ const TableContextSchema = z.object({
 });
 const SearchResultSchema = z.object({
     id: z.string(), page: z.number().int().positive(), type: z.string(), readingOrder: z.number().int(), score: z.number(),
+    pageScore: z.number().optional(),
     matchedTerms: z.array(z.string()), snippet: z.string(), citation: CitationSchema, citations: z.array(CitationSchema).optional(), contributingElementIds: z.array(z.string()).optional(),
     tableContext: TableContextSchema.optional(),
 });
@@ -331,7 +364,7 @@ const OpenDataSchema = z.object({
     cacheHit: z.boolean(), cache: CacheStatusSchema,
 });
 const DocumentInfoDataSchema = z.object({
-    schemaVersion: z.literal('3.0.0'), canonicalFormatVersion: z.literal(CANONICAL_FORMAT_VERSION), extractionRevision: z.literal(EXTRACTION_REVISION),
+    schemaVersion: z.literal('4.0.0'), canonicalFormatVersion: z.literal(CANONICAL_FORMAT_VERSION), extractionRevision: z.literal(EXTRACTION_REVISION),
     documentId: DocumentIdSchema, pdfSha256: z.string().regex(/^[a-f0-9]{64}$/), extractionFingerprint: ExtractionFingerprintSchema,
     dependencyFingerprint: z.string().regex(/^[a-f0-9]{64}$/), metadata: MetadataSchema, outline: z.array(OutlineItemSchema),
     totalPages: z.number().int().positive(), processedPages: z.number().int().nonnegative(), partial: PartialSchema.nullable(),
@@ -350,11 +383,64 @@ const CompactSearchResultSchema = SearchResultSchema.extend({ citation: Citation
 const CompactSearchDataSchema = FullSearchDataSchema.extend({ citationDetail: z.literal('compact'), results: z.array(CompactSearchResultSchema) });
 const SearchDataSchema = z.union([CompactSearchDataSchema, FullSearchDataSchema]);
 const SearchDocumentsDataSchema = z.object({
-    query: z.string(), strategy: z.enum(['full_text', 'phrase']), results: z.array(SearchResultSchema),
+    query: z.string(), strategy: z.enum(['full_text', 'phrase']),
+    granularity: z.literal('page').optional(),
+    citationDetail: z.literal('compact').optional(),
+    results: z.array(z.union([SearchResultSchema, CompactSearchResultSchema])),
     documents: z.array(z.object({ ...DocumentReference, ...TextCoverageSchema.shape })),
 });
+const SearchFolderDataSchema = z.object({
+    folder: z.string(),
+    query: z.string(),
+    strategy: z.enum(['full_text', 'phrase']),
+    granularity: z.literal('page').optional(),
+    citationDetail: z.literal('compact').optional(),
+    searchedFiles: z.array(z.string()),
+    skippedFiles: z.array(z.object({ file: z.string(), reason: z.string() })),
+    results: z.array(z.union([SearchResultSchema, CompactSearchResultSchema])),
+    documents: z.array(z.object({ ...DocumentReference, sourceLabel: z.string(), ...TextCoverageSchema.shape })),
+});
+const AttestationSchema = z.object({
+    version: z.literal(1),
+    algorithm: z.literal('HMAC-SHA256'),
+    keyId: z.string().min(1),
+    issuedAt: z.string().datetime(),
+    claimSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    verdict: z.enum(['supported', 'unsubstantiated', 'contradicted']),
+    confidence: z.number().min(0).max(1),
+    provider: z.string().min(1),
+    documentId: DocumentIdSchema,
+    extractionFingerprint: ExtractionFingerprintSchema,
+    elementIds: z.array(z.string().min(1)),
+    sourceDigests: z.array(z.string().min(1)),
+    signature: z.string().min(1),
+});
+const VerifyFindingSchema = z.object({
+    code: z.string().min(1),
+    severity: z.enum(['info', 'warning', 'contradiction']),
+    message: z.string(),
+    claimValue: z.unknown().optional(),
+    sourceValues: z.array(z.unknown()).optional(),
+});
+const VerifyClaimDataSchema = z.object({
+    claim: z.string(),
+    verdict: z.enum(['supported', 'unsubstantiated', 'contradicted']),
+    confidence: z.number().min(0).max(1),
+    stage: z.enum(['deterministic', 'semantic']),
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    rationale: z.string(),
+    findings: z.array(VerifyFindingSchema),
+    verifiedElementIds: z.array(z.string().min(1)),
+    sourceDigests: z.array(z.string().min(1)),
+    probabilities: z.record(z.string(), z.number()).optional(),
+    usage: z.record(z.string(), z.unknown()).optional(),
+    attestation: AttestationSchema.nullable().optional(),
+});
 const StructuredPagesDataSchema = z.object({
-    outputFormat: z.literal('structured'), mode: z.enum(['text', 'balanced', 'fidelity']), pages: z.array(z.number().int().positive()), elements: z.array(ElementSchema),
+    outputFormat: z.literal('structured'), mode: z.enum(['text', 'balanced', 'fidelity']),
+    detail: z.enum(['compact', 'full']).optional(),
+    pages: z.array(z.number().int().positive()), elements: z.array(z.union([ElementSchema, z.record(z.string(), z.unknown())])),
 });
 const MarkdownPagesDataSchema = z.object({
     outputFormat: z.literal('markdown'), markdownFormatVersion: z.literal(1), pages: z.array(z.number().int().positive()), markdown: z.string(), resourceUris: z.array(ResourceUriSchema),
@@ -372,7 +458,7 @@ const CloseDataSchema = z.object({
 
 function envelope(operation, dataSchema) {
     return z.object({
-        schemaVersion: z.literal('3.0.0'), operation: z.literal(operation), documentId: DocumentIdSchema.nullable(),
+        schemaVersion: z.literal('4.0.0'), operation: z.literal(operation), documentId: DocumentIdSchema.nullable(),
         extractionFingerprint: ExtractionFingerprintSchema.nullable(), data: z.union([dataSchema, ErrorDataSchema]),
         citations: z.array(CitationSchema), warnings: z.array(WarningSchema), diagnostics: DiagnosticSchema.nullable(),
         omissions: z.array(OmissionSchema), budget: BudgetResultSchema.nullable(), nextCursor: z.string().nullable(),
@@ -385,9 +471,11 @@ export const OutputSchemas = {
     pdf_document_info: envelope('pdf_document_info', DocumentInfoDataSchema),
     pdf_search: envelope('pdf_search', SearchDataSchema),
     pdf_search_documents: envelope('pdf_search_documents', SearchDocumentsDataSchema),
+    pdf_search_folder: envelope('pdf_search_folder', SearchFolderDataSchema),
     pdf_get_pages: envelope('pdf_get_pages', PagesDataSchema),
     pdf_get_element: envelope('pdf_get_element', ElementDataSchema),
     pdf_render_page: envelope('pdf_render_page', RenderAssetSchema),
+    pdf_verify_claim: envelope('pdf_verify_claim', VerifyClaimDataSchema),
     pdf_close: envelope('pdf_close', CloseDataSchema),
 };
 

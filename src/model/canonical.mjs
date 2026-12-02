@@ -1,7 +1,7 @@
 import { fingerprint, sha256 } from '../core/crypto.mjs';
 import { normalizeBBox, unionBBoxes } from './geometry.mjs';
 
-export const SCHEMA_VERSION = '3.0.0';
+export const SCHEMA_VERSION = '4.0.0';
 export const CANONICAL_FORMAT_VERSION = 4;
 export const EXTRACTION_REVISION = 40;
 

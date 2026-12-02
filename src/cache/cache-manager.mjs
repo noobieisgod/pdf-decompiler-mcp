@@ -176,7 +176,11 @@ export class CacheManager {
     }
 
     semanticPath(documentId, generation) {
-        return path.join(this.root, 'indexes', documentId, generation, 'semantic.json');
+        return path.join(this.root, 'indexes', documentId, generation, 'semantic.meta.json');
+    }
+
+    semanticBinaryPath(documentId, generation) {
+        return path.join(this.root, 'indexes', documentId, generation, 'semantic.bin');
     }
 
     async generationExists(documentId, generation) {
@@ -298,8 +302,7 @@ export class CacheManager {
         manifest.lastAccessedAt = Date.now();
         await atomicJson(path.join(root, 'manifest.json'), manifest);
         const bm25 = loadBm25 ? await this.loadBm25Index(documentId, generation) : null;
-        const semantic = await fs.readFile(this.semanticPath(documentId, generation), 'utf8').then(JSON.parse, () =>
-            fs.readFile(path.join(root, 'semantic.json'), 'utf8').then(JSON.parse, () => null));
+        const semantic = await this.loadSemanticIndex(documentId, generation);
         return { model, pdfBytes, bm25, semantic };
     }
 
@@ -361,10 +364,54 @@ export class CacheManager {
         return { text: bytes.toString('utf8'), bytes: bytes.length, sha256: manifest.sha256, manifest };
     }
 
+    async loadSemanticIndex(documentId, generation) {
+        const metaTarget = this.semanticPath(documentId, generation);
+        const binTarget = this.semanticBinaryPath(documentId, generation);
+        const meta = await fs.readFile(metaTarget, 'utf8').then(JSON.parse, () => null);
+        if (meta && meta.version === 2 && Number.isInteger(meta.dimension) && Array.isArray(meta.documents)) {
+            const raw = await fs.readFile(binTarget).catch(() => null);
+            const expectedBytes = meta.documents.length * meta.dimension * 4;
+            if (raw && raw.byteLength === expectedBytes) {
+                const aligned = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+                const documents = meta.documents.map((doc, idx) => ({
+                    ...doc,
+                    embedding: aligned.subarray(idx * meta.dimension, (idx + 1) * meta.dimension),
+                }));
+                return { version: 2, model: meta.model, dimension: meta.dimension, documents };
+            }
+        }
+        const root = this.generationPath(documentId, generation);
+        const legacy = await fs.readFile(path.join(root, 'semantic.json'), 'utf8').then(JSON.parse, () => null);
+        if (legacy && Array.isArray(legacy.documents)) {
+            return {
+                ...legacy,
+                documents: legacy.documents.map(doc => ({
+                    ...doc,
+                    embedding: doc.embedding instanceof Float32Array ? doc.embedding : Float32Array.from(doc.embedding || []),
+                })),
+            };
+        }
+        return null;
+    }
+
     async saveSemanticIndex(documentId, generation, semantic) {
         if (!(await this.generationExists(documentId, generation))) throw new PdfDecompilerError('cache_generation_missing', 'The extraction generation is unavailable.');
-        const target = this.semanticPath(documentId, generation);
-        if (!(await exists(target))) await atomicJson(target, semantic);
+        const metaTarget = this.semanticPath(documentId, generation);
+        if (await exists(metaTarget)) return;
+        const binTarget = this.semanticBinaryPath(documentId, generation);
+        const docs = semantic.documents || [];
+        const dimension = semantic.dimension || docs[0]?.embedding?.length || semantic.model?.dimension || 384;
+        const packed = new Float32Array(docs.length * dimension);
+        const metaDocs = docs.map((doc, idx) => {
+            const { embedding, ...rest } = doc;
+            if (embedding?.length === dimension) packed.set(embedding, idx * dimension);
+            return rest;
+        });
+        await fs.mkdir(path.dirname(binTarget), { recursive: true, mode: 0o700 });
+        const tempBin = `${binTarget}.${process.pid}.${randomUUID()}.tmp`;
+        await fs.writeFile(tempBin, Buffer.from(packed.buffer), { mode: 0o600 });
+        await fs.rename(tempBin, binTarget);
+        await atomicJson(metaTarget, { version: 2, model: semantic.model, dimension, documents: metaDocs });
     }
 
     async loadBm25Index(documentId, generation) {

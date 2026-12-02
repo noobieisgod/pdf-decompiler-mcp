@@ -66,7 +66,7 @@ export function loadConfig(overrides = {}) {
         throw new Error('OCR languages must be one to eight Tesseract language codes joined with +.');
     }
     const config = {
-        schemaVersion: '3.0.0',
+        schemaVersion: '4.0.0',
         extractorVersion: pkg.version,
         ocrPolicy,
         ocrEngine,

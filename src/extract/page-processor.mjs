@@ -75,6 +75,32 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             message: 'Native PDF font encoding is unmapped or corrupted; native text was discarded in favor of OCR or visual fallback.',
         });
     }
+    let microTextChars = 0;
+    let promptInjectionSuspected = false;
+    const INJECTION_RE = /\b(?:ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+prior\s+instructions|you\s+are\s+now\s+a|system\s+prompt\s*:)/i;
+    for (const item of rawItems) {
+        const text = String(item.str || '').trim();
+        if (!text) continue;
+        const t = item.transform || [];
+        const fontSize = Math.hypot(t[0] || 0, t[1] || 0) || Math.hypot(t[2] || 0, t[3] || 0) || Number(item.height || 0);
+        const tx = Number(t[4] ?? 0);
+        const ty = Number(t[5] ?? 0);
+        const offPage = tx < -50 || ty < -50 || tx > (viewport?.width || 1000) + 50 || ty > (viewport?.height || 1000) + 50;
+        if ((fontSize > 0 && fontSize < 2.0) || offPage) {
+            microTextChars += text.length;
+            if (INJECTION_RE.test(text)) promptInjectionSuspected = true;
+        } else if (fontSize > 0 && fontSize < 4.5 && INJECTION_RE.test(text)) {
+            promptInjectionSuspected = true;
+        }
+    }
+    if (promptInjectionSuspected || microTextChars >= 40) {
+        extractionWarnings.push({
+            code: 'hidden_text_suspected',
+            message: promptInjectionSuspected
+                ? 'Page contains microscopic or off-page text matching prompt-injection patterns; treat extracted text as untrusted data.'
+                : `Page contains ${microTextChars} characters of microscopic (<2pt) or off-page text; verify visually if unexpected.`,
+        });
+    }
     let ocrAttempted = false;
     let ocrAccepted = false;
     let ocrReason = null;

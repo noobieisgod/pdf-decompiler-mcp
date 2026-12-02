@@ -35,7 +35,7 @@ test('semantic indexing bounds FP32 batches and preserves source order and ranki
     assert.deepEqual(calls, [32, 32, 7]);
     assert.deepEqual(index.documents.map(element => element.id), elements.map(element => element.id));
     const embeddings = await reference(elements.map(element => element.text));
-    const unbatched = { ...index, documents: index.documents.map((element, i) => ({ ...element, embedding: embeddings[i] })) };
+    const unbatched = { ...index, documents: index.documents.map((element, i) => ({ ...element, embedding: Float32Array.from(embeddings[i]) })) };
     assert.deepEqual(index, unbatched);
     assert.deepEqual(await searchSemantic(index, 'element 42', reference), await searchSemantic(unbatched, 'element 42', reference));
     assert.deepEqual((await buildSemanticIndex({ elements: [] }, () => assert.fail('Embedded an empty index'))).documents, []);

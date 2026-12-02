@@ -3,20 +3,21 @@
   "type": "object",
   "properties": {
     "documentId": {
+      "description": "Identifier derived from the exact PDF bytes. Optional when source is provided.",
       "type": "string",
-      "pattern": "^doc_[a-f0-9]{64}$",
-      "description": "Identifier derived from the exact PDF bytes."
+      "pattern": "^doc_[a-f0-9]{64}$"
     },
     "extractionFingerprint": {
+      "description": "Exact extraction generation to resolve. Optional when source is provided.",
       "type": "string",
-      "pattern": "^[a-f0-9]{64}$",
-      "description": "Exact extraction generation to resolve."
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "source": {
+      "description": "One-shot local path or HTTPS URL. Opens and reuses a session handle automatically when documentId is omitted.",
+      "type": "string",
+      "minLength": 1
     }
   },
-  "required": [
-    "documentId",
-    "extractionFingerprint"
-  ],
   "additionalProperties": false,
   "$id": "https://github.com/noobieisgod/PDF-Decompiler-MCP/schemas/pdf_document_info.input.schema.json"
 }

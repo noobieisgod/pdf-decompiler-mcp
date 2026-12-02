@@ -125,7 +125,7 @@ test('open completion, cursor-only pages, and exact wire budgets follow the publ
     assert.equal(search.isError, undefined);
     assert.ok(search.structuredContent.budget.usage.responseBytes <= 12_000);
     assert.ok(search.structuredContent.budget.usage.estimatedTokens <= 3_000);
-    const pageSearch = await client.callTool({ name: 'pdf_search', arguments: { ...reference, query: 'Visible', granularity: 'page', budget: { pages: 1 } } });
+    const pageSearch = await client.callTool({ name: 'pdf_search', arguments: { ...reference, query: 'Visible', granularity: 'page', citationDetail: 'full', budget: { pages: 1 } } });
     assert.equal(pageSearch.structuredContent.data.granularity, 'page');
     assert.equal(pageSearch.structuredContent.data.results.length, 1);
     assert.ok(pageSearch.structuredContent.nextCursor);
@@ -161,7 +161,7 @@ test('open completion, cursor-only pages, and exact wire budgets follow the publ
     const columnRef = { documentId: columns.structuredContent.documentId, extractionFingerprint: columns.structuredContent.extractionFingerprint };
     const phrase = await client.callTool({ name: 'pdf_search', arguments: { ...columnRef, query: 'Right column eight', strategy: 'phrase' } });
     assert.equal(phrase.structuredContent.data.results.length, 1);
-    assert.equal(phrase.structuredContent.citations[0].pageId, 'page:1');
+    assert.equal(phrase.structuredContent.data.results[0].citation.pageId, 'page:1');
     const absentPhrase = await client.callTool({ name: 'pdf_search', arguments: { ...columnRef, query: 'eight right column', strategy: 'phrase' } });
     assert.deepEqual(absentPhrase.structuredContent.data.results, []);
     const markdown = { ...columnRef, pages: [1], mode: 'text', outputFormat: 'markdown' };

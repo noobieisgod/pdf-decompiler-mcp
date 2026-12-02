@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "3.0.0"
+      "const": "4.0.0"
     },
     "operation": {
       "type": "string",
@@ -73,6 +73,9 @@
                         "maximum": 9007199254740991
                       },
                       "score": {
+                        "type": "number"
+                      },
+                      "pageScore": {
                         "type": "number"
                       },
                       "matchedTerms": {
@@ -383,6 +386,9 @@
                         "maximum": 9007199254740991
                       },
                       "score": {
+                        "type": "number"
+                      },
+                      "pageScore": {
                         "type": "number"
                       },
                       "matchedTerms": {

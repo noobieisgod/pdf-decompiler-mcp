@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "folder": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Allowed local directory containing PDF files to search."
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "strategy": {
+      "type": "string",
+      "enum": [
+        "full_text",
+        "phrase"
+      ]
+    },
+    "granularity": {
+      "type": "string",
+      "enum": [
+        "element",
+        "page"
+      ]
+    },
+    "citationDetail": {
+      "type": "string",
+      "enum": [
+        "compact",
+        "full"
+      ]
+    },
+    "maxFiles": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "recursive": {
+      "type": "boolean"
+    },
+    "elementTypes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "block",
+          "table",
+          "figure",
+          "annotation",
+          "link"
+        ]
+      }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "estimatedTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "responseBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "pages": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "textBlocks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "tables": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "figures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "renderedPages": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "imageDimension": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "folder",
+    "query"
+  ],
+  "additionalProperties": false,
+  "$id": "https://github.com/noobieisgod/PDF-Decompiler-MCP/schemas/pdf_search_folder.input.schema.json"
+}

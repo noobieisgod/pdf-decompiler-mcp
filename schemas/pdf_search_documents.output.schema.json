@@ -4,7 +4,7 @@
   "properties": {
     "schemaVersion": {
       "type": "string",
-      "const": "3.0.0"
+      "const": "4.0.0"
     },
     "operation": {
       "type": "string",
@@ -47,281 +47,553 @@
                 "phrase"
               ]
             },
+            "granularity": {
+              "type": "string",
+              "const": "page"
+            },
+            "citationDetail": {
+              "type": "string",
+              "const": "compact"
+            },
             "results": {
               "type": "array",
               "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "page": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "type": {
-                    "type": "string"
-                  },
-                  "readingOrder": {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
-                  "score": {
-                    "type": "number"
-                  },
-                  "matchedTerms": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "snippet": {
-                    "type": "string"
-                  },
-                  "citation": {
+                "anyOf": [
+                  {
                     "type": "object",
                     "properties": {
-                      "documentId": {
-                        "type": "string",
-                        "pattern": "^doc_[a-f0-9]{64}$"
+                      "id": {
+                        "type": "string"
                       },
-                      "extractionFingerprint": {
-                        "type": "string",
-                        "pattern": "^[a-f0-9]{64}$"
+                      "page": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
                       },
-                      "pageId": {
-                        "type": "string",
-                        "pattern": "^page:\\d+$"
+                      "type": {
+                        "type": "string"
                       },
-                      "elementId": {
-                        "type": "string",
-                        "minLength": 1
+                      "readingOrder": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
                       },
-                      "bbox": {
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "x": {
-                                "type": "number"
-                              },
-                              "y": {
-                                "type": "number"
-                              },
-                              "width": {
-                                "type": "number",
-                                "exclusiveMinimum": 0
-                              },
-                              "height": {
-                                "type": "number",
-                                "exclusiveMinimum": 0
-                              }
-                            },
-                            "required": [
-                              "x",
-                              "y",
-                              "width",
-                              "height"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "documentId",
-                      "extractionFingerprint",
-                      "pageId",
-                      "elementId",
-                      "bbox"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "citations": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "documentId": {
-                          "type": "string",
-                          "pattern": "^doc_[a-f0-9]{64}$"
-                        },
-                        "extractionFingerprint": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        },
-                        "pageId": {
-                          "type": "string",
-                          "pattern": "^page:\\d+$"
-                        },
-                        "elementId": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "bbox": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "x": {
-                                  "type": "number"
-                                },
-                                "y": {
-                                  "type": "number"
-                                },
-                                "width": {
-                                  "type": "number",
-                                  "exclusiveMinimum": 0
-                                },
-                                "height": {
-                                  "type": "number",
-                                  "exclusiveMinimum": 0
-                                }
-                              },
-                              "required": [
-                                "x",
-                                "y",
-                                "width",
-                                "height"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
+                      "score": {
+                        "type": "number"
                       },
-                      "required": [
-                        "documentId",
-                        "extractionFingerprint",
-                        "pageId",
-                        "elementId",
-                        "bbox"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "contributingElementIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "tableContext": {
-                    "type": "object",
-                    "properties": {
-                      "title": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                      "pageScore": {
+                        "type": "number"
                       },
-                      "units": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "headers": {
+                      "matchedTerms": {
                         "type": "array",
                         "items": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
+                          "type": "string"
                         }
                       },
-                      "matchedRows": {
+                      "snippet": {
+                        "type": "string"
+                      },
+                      "citation": {
+                        "type": "object",
+                        "properties": {
+                          "documentId": {
+                            "type": "string",
+                            "pattern": "^doc_[a-f0-9]{64}$"
+                          },
+                          "extractionFingerprint": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "pageId": {
+                            "type": "string",
+                            "pattern": "^page:\\d+$"
+                          },
+                          "elementId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "bbox": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "x": {
+                                    "type": "number"
+                                  },
+                                  "y": {
+                                    "type": "number"
+                                  },
+                                  "width": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  "height": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "x",
+                                  "y",
+                                  "width",
+                                  "height"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "documentId",
+                          "extractionFingerprint",
+                          "pageId",
+                          "elementId",
+                          "bbox"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "citations": {
                         "type": "array",
                         "items": {
                           "type": "object",
                           "properties": {
-                            "rowNumber": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
+                            "documentId": {
+                              "type": "string",
+                              "pattern": "^doc_[a-f0-9]{64}$"
                             },
-                            "cells": {
+                            "extractionFingerprint": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "pageId": {
+                              "type": "string",
+                              "pattern": "^page:\\d+$"
+                            },
+                            "elementId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "bbox": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "x": {
+                                      "type": "number"
+                                    },
+                                    "y": {
+                                      "type": "number"
+                                    },
+                                    "width": {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0
+                                    },
+                                    "height": {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "x",
+                                    "y",
+                                    "width",
+                                    "height"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "documentId",
+                            "extractionFingerprint",
+                            "pageId",
+                            "elementId",
+                            "bbox"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "contributingElementIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "tableContext": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "units": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "headers": {
+                            "type": "array",
+                            "items": {
                               "type": "array",
                               "items": {
                                 "type": "string"
                               }
                             }
                           },
-                          "required": [
-                            "rowNumber",
-                            "cells"
-                          ],
-                          "additionalProperties": false
-                        }
+                          "matchedRows": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "rowNumber": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "cells": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "rowNumber",
+                                "cells"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "contextElementIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "sourceBbox": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "x": {
+                                    "type": "number"
+                                  },
+                                  "y": {
+                                    "type": "number"
+                                  },
+                                  "width": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  "height": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "x",
+                                  "y",
+                                  "width",
+                                  "height"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "units",
+                          "headers",
+                          "contextElementIds",
+                          "sourceBbox"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "page",
+                      "type",
+                      "readingOrder",
+                      "score",
+                      "matchedTerms",
+                      "snippet",
+                      "citation"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
                       },
-                      "contextElementIds": {
+                      "page": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "readingOrder": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "score": {
+                        "type": "number"
+                      },
+                      "pageScore": {
+                        "type": "number"
+                      },
+                      "matchedTerms": {
                         "type": "array",
                         "items": {
                           "type": "string"
                         }
                       },
-                      "sourceBbox": {
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "x": {
-                                "type": "number"
-                              },
-                              "y": {
-                                "type": "number"
-                              },
-                              "width": {
-                                "type": "number",
-                                "exclusiveMinimum": 0
-                              },
-                              "height": {
-                                "type": "number",
-                                "exclusiveMinimum": 0
-                              }
-                            },
-                            "required": [
-                              "x",
-                              "y",
-                              "width",
-                              "height"
-                            ],
-                            "additionalProperties": false
+                      "snippet": {
+                        "type": "string"
+                      },
+                      "citation": {
+                        "type": "object",
+                        "properties": {
+                          "pageId": {
+                            "type": "string",
+                            "pattern": "^page:\\d+$"
                           },
-                          {
-                            "type": "null"
+                          "elementId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "bbox": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "x": {
+                                    "type": "number"
+                                  },
+                                  "y": {
+                                    "type": "number"
+                                  },
+                                  "width": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  "height": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "x",
+                                  "y",
+                                  "width",
+                                  "height"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
-                        ]
+                        },
+                        "required": [
+                          "pageId",
+                          "elementId",
+                          "bbox"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "citations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "pageId": {
+                              "type": "string",
+                              "pattern": "^page:\\d+$"
+                            },
+                            "elementId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "bbox": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "x": {
+                                      "type": "number"
+                                    },
+                                    "y": {
+                                      "type": "number"
+                                    },
+                                    "width": {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0
+                                    },
+                                    "height": {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "x",
+                                    "y",
+                                    "width",
+                                    "height"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "pageId",
+                            "elementId",
+                            "bbox"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "contributingElementIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "tableContext": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "units": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "headers": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "matchedRows": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "rowNumber": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "cells": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "rowNumber",
+                                "cells"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "contextElementIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "sourceBbox": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "x": {
+                                    "type": "number"
+                                  },
+                                  "y": {
+                                    "type": "number"
+                                  },
+                                  "width": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  "height": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "x",
+                                  "y",
+                                  "width",
+                                  "height"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "units",
+                          "headers",
+                          "contextElementIds",
+                          "sourceBbox"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
-                      "title",
-                      "units",
-                      "headers",
-                      "contextElementIds",
-                      "sourceBbox"
+                      "id",
+                      "page",
+                      "type",
+                      "readingOrder",
+                      "score",
+                      "matchedTerms",
+                      "snippet",
+                      "citation"
                     ],
                     "additionalProperties": false
                   }
-                },
-                "required": [
-                  "id",
-                  "page",
-                  "type",
-                  "readingOrder",
-                  "score",
-                  "matchedTerms",
-                  "snippet",
-                  "citation"
-                ],
-                "additionalProperties": false
+                ]
               }
             },
             "documents": {

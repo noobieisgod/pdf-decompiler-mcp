@@ -4,13 +4,11 @@
   "properties": {
     "documentId": {
       "type": "string",
-      "pattern": "^doc_[a-f0-9]{64}$",
-      "description": "Identifier derived from the exact PDF bytes."
+      "pattern": "^doc_[a-f0-9]{64}$"
     },
     "extractionFingerprint": {
       "type": "string",
-      "pattern": "^[a-f0-9]{64}$",
-      "description": "Exact extraction generation to resolve."
+      "pattern": "^[a-f0-9]{64}$"
     },
     "sourceId": {
       "type": "string",
@@ -21,10 +19,6 @@
       "type": "boolean"
     }
   },
-  "required": [
-    "documentId",
-    "extractionFingerprint"
-  ],
   "additionalProperties": false,
   "$id": "https://github.com/noobieisgod/PDF-Decompiler-MCP/schemas/pdf_close.input.schema.json"
 }

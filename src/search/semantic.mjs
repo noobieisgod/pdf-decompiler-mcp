@@ -46,52 +46,94 @@ export async function createEmbedder(config, cacheDirectory, injected = null) {
 }
 
 export async function buildSemanticIndex(model, embedder) {
-    const elements = model.elements.filter(element => String(element.text || element.caption || '').trim());
-    const documents = [];
-    for (let offset = 0; offset < elements.length; offset += EMBEDDING_BATCH_SIZE) {
-        const batch = elements.slice(offset, offset + EMBEDDING_BATCH_SIZE);
-        const embeddings = await embedder(batch.map(element => element.text || element.caption));
+    const rawElements = model.elements
+        .map((element, originalIndex) => ({ element, text: String(element.text || element.caption || ''), originalIndex }))
+        .filter(item => item.text.trim());
+    // Length-sorted batching minimizes transformer padding waste across variable-length elements.
+    const sorted = [...rawElements].sort((a, b) => a.text.length - b.text.length || a.originalIndex - b.originalIndex);
+    const embeddingsByOriginal = new Map();
+    for (let offset = 0; offset < sorted.length; offset += EMBEDDING_BATCH_SIZE) {
+        const batch = sorted.slice(offset, offset + EMBEDDING_BATCH_SIZE);
+        const embeddings = await embedder(batch.map(item => item.text));
         if (embeddings.length !== batch.length) throw new Error('Unexpected semantic embedding count');
-        documents.push(...batch.map((element, index) => ({
-            id: element.id,
-            page: element.page,
-            type: element.type,
-            readingOrder: element.readingOrder,
-            citation: element.citation,
-            text: element.text || element.caption,
-            embedding: embeddings[index],
-        })));
+        batch.forEach((item, index) => {
+            const vec = embeddings[index];
+            embeddingsByOriginal.set(item.originalIndex, vec instanceof Float32Array ? vec : Float32Array.from(vec));
+        });
     }
-    return { version: 1, model: MODEL, documents };
+    const documents = rawElements.map(({ element, text, originalIndex }) => ({
+        id: element.id,
+        page: element.page,
+        type: element.type,
+        readingOrder: element.readingOrder,
+        citation: element.citation,
+        text,
+        embedding: embeddingsByOriginal.get(originalIndex),
+    }));
+    const dimension = documents[0]?.embedding?.length || MODEL.dimension;
+    return { version: 2, model: MODEL, dimension, documents };
 }
 
 export async function searchSemantic(index, query, embedder, options = {}) {
-    const [queryEmbedding] = await embedder([query]);
+    const [rawQueryEmbedding] = await embedder([query]);
+    const queryEmbedding = rawQueryEmbedding instanceof Float32Array ? rawQueryEmbedding : Float32Array.from(rawQueryEmbedding);
     const pageSet = options.pages ? new Set(options.pages) : null;
     const typeSet = options.elementTypes ? new Set(options.elementTypes) : null;
-    return index.documents
-        .filter(document => (!pageSet || pageSet.has(document.page)) && (!typeSet || typeSet.has(document.type)))
-        .map(document => ({
+    const minScore = Number.isFinite(options.minScore) ? options.minScore : 0.15;
+    const snippetChars = options.snippetChars || 500;
+    const results = [];
+    for (const document of index.documents) {
+        if (pageSet && !pageSet.has(document.page)) continue;
+        if (typeSet && !typeSet.has(document.type)) continue;
+        const score = dot(queryEmbedding, document.embedding);
+        if (score < minScore) continue;
+        results.push({
             id: document.id,
             page: document.page,
             type: document.type,
             readingOrder: document.readingOrder,
-            score: dot(queryEmbedding, document.embedding),
+            score,
             matchedTerms: [],
-            snippet: document.text.slice(0, options.snippetChars || 500),
+            snippet: document.text.slice(0, snippetChars),
             citation: document.citation,
-        }))
-        .sort((a, b) => b.score - a.score || a.page - b.page || a.readingOrder - b.readingOrder || a.id.localeCompare(b.id));
+            citations: [document.citation],
+            contributingElementIds: [document.id],
+        });
+    }
+    return results.sort((a, b) => b.score - a.score || a.page - b.page || a.readingOrder - b.readingOrder || a.id.localeCompare(b.id));
 }
 
 export function reciprocalRankFusion(rankings, k = 60) {
     const combined = new Map();
+    const memberToCanonical = new Map();
     for (const ranking of rankings) {
         ranking.forEach((item, index) => {
-            const current = combined.get(item.id) || { ...item, score: 0, componentScores: [] };
+            const members = item.contributingElementIds?.length ? item.contributingElementIds : [item.id];
+            let key = item.id;
+            for (const memberId of members) {
+                if (memberToCanonical.has(memberId)) {
+                    key = memberToCanonical.get(memberId);
+                    break;
+                }
+            }
+            const current = combined.get(key) || {
+                ...item,
+                score: 0,
+                componentScores: [],
+                citations: [...(item.citations || (item.citation ? [item.citation] : []))],
+                contributingElementIds: [...members],
+            };
             current.score += 1 / (k + index + 1);
             current.componentScores.push(item.score);
-            combined.set(item.id, current);
+            for (const memberId of members) {
+                memberToCanonical.set(memberId, key);
+                if (!current.contributingElementIds.includes(memberId)) current.contributingElementIds.push(memberId);
+            }
+            if (item.matchedTerms?.length && !current.matchedTerms?.length) {
+                current.matchedTerms = item.matchedTerms;
+                current.snippet = item.snippet;
+            }
+            combined.set(key, current);
         });
     }
     return [...combined.values()].sort((a, b) => b.score - a.score || a.page - b.page || a.readingOrder - b.readingOrder || a.id.localeCompare(b.id));

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import pkg from '../../package.json' with { type: 'json' };
 import { timingComplete, timingContext, timingMark, timingSnapshot } from '../runtime/timing.mjs';
@@ -12,11 +13,13 @@ import {
     RenderPageSchema,
     SearchSchema,
     SearchDocumentsSchema,
+    SearchFolderSchema,
+    VerifyClaimSchema,
     OutputSchemas,
 } from './schemas.mjs';
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-const REDUCIBLE_OPERATIONS = new Set(['pdf_search', 'pdf_search_documents', 'pdf_get_pages', 'pdf_get_element']);
+const REDUCIBLE_OPERATIONS = new Set(['pdf_search', 'pdf_search_documents', 'pdf_search_folder', 'pdf_get_pages', 'pdf_get_element']);
 const BUDGETED_OPERATIONS = new Set([...REDUCIBLE_OPERATIONS, 'pdf_render_page']);
 const PROTOCOL_WRAPPER_RESERVE_BYTES = 1024;
 const PROTOCOL_WRAPPER_RESERVE_TOKENS = estimatedTokensForBytes(PROTOCOL_WRAPPER_RESERVE_BYTES);
@@ -31,13 +34,15 @@ function envelope(operation, args, data) {
         nextCursor = null,
         completion = { documentComplete: true, requestedScopeComplete: true, resultComplete: nextCursor === null },
         citation: _citation,
+        _envelopeDocumentId,
+        _envelopeExtractionFingerprint,
         ...payload
     } = data || {};
     return {
-        schemaVersion: '3.0.0',
+        schemaVersion: '4.0.0',
         operation,
-        documentId: data?.documentId || args?.documentId || null,
-        extractionFingerprint: data?.extractionFingerprint || args?.extractionFingerprint || null,
+        documentId: _envelopeDocumentId || data?.documentId || args?.documentId || null,
+        extractionFingerprint: _envelopeExtractionFingerprint || data?.extractionFingerprint || args?.extractionFingerprint || null,
         data: payload,
         citations,
         warnings,
@@ -240,8 +245,38 @@ export function createServer(manager) {
         title: 'PDF Decompiler MCP',
         version: pkg.version,
     }, {
-        instructions: 'Open the PDF, then use low-context retrieval first: pdf_search with citationDetail "compact" (and granularity "page" for broad navigation), or pdf_search_documents across 2–8 open PDFs. If pdf_open or pdf_search reports unmapped_font_encoding, ocr_deferred_large_document, or search_text_coverage_incomplete, inspect pdf_document_info (including outline) to locate target pages and call pdf_open with documentId, extractionFingerprint, sourceId, and a targeted pages range to run on-demand OCR, or inspect with pdf_render_page. Read target pages with pdf_get_pages using mode "text", outputFormat "markdown", and citationDetail "compact". Read full tables with pdf_get_element (pass tableDetail "compact" when per-cell bounding boxes are not needed). When pdf_open or page signals show scanned/OCR pages or complex visual tables, call pdf_render_page with imageDelivery "inline" to inspect the page directly. Close every sourceId when finished.',
+        instructions: 'Use low-context cited retrieval first: pass source directly to pdf_search, pdf_get_pages, or pdf_render_page for one-shot access (reusing session handles automatically), or call pdf_open for explicit lifecycle control and pdf_search_folder to search a local PDF folder. pdf_search defaults to compact citations; use granularity "page" for broad navigation. Read target pages with pdf_get_pages using mode "text", outputFormat "markdown", and citationDetail "compact", or structured mode with detail "compact". Read full tables with pdf_get_element. Use pdf_verify_claim to verify high-stakes quantitative or factual claims against cited canonical elements and obtain signed HMAC-SHA256 attestations. Close every explicitly opened sourceId when finished.',
     });
+
+    // MCP roots/list workspace auto-authorization (retaining deny-by-default when no roots or allowRoots are present)
+    const syncClientRoots = async () => {
+        try {
+            if (typeof server.server?.listRoots !== 'function') return;
+            const caps = server.server.getClientCapabilities?.();
+            if (!caps?.roots) return;
+            const { roots } = await server.server.listRoots();
+            const localRoots = [];
+            for (const root of roots || []) {
+                if (typeof root?.uri === 'string' && root.uri.startsWith('file://')) {
+                    try {
+                        localRoots.push(fileURLToPath(root.uri));
+                    } catch { /* ignore malformed URI */ }
+                }
+            }
+            if (localRoots.length && typeof manager.registerWorkspaceRoots === 'function') {
+                manager.registerWorkspaceRoots(localRoots);
+            }
+        } catch {
+            // Clients that do not implement roots/list simply fall back to explicit allowRoots.
+        }
+    };
+    if (server.server) {
+        const previousInitialized = server.server.oninitialized;
+        server.server.oninitialized = (...initArgs) => {
+            previousInitialized?.(...initArgs);
+            void syncClientRoots();
+        };
+    }
 
     server.registerTool('pdf_open', {
         title: 'Open and decompose PDF',
@@ -253,7 +288,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_document_info', {
         title: 'Get PDF document information',
-        description: 'Return metadata, decomposition counts, cache status, warnings, and generation-bound resource lifetime.',
+        description: 'Return metadata, outline, decomposition counts, cache status, warnings, and generation-bound resource lifetime. Accepts either documentId+extractionFingerprint or a one-shot source path.',
         inputSchema: DocumentInfoSchema,
         outputSchema: OutputSchemas.pdf_document_info,
         annotations: READ_ONLY,
@@ -261,7 +296,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_search', {
         title: 'Search decomposed PDF',
-        description: 'Search extracted elements with offline BM25, exact phrases, optional semantic search, or hybrid search. Prefer citationDetail "compact" to halve response tokens while keeping exact pageId, elementId, and bbox. With full_text or phrase, use granularity "page" for one cited match per page.',
+        description: 'Search extracted elements with offline BM25, exact phrases, optional semantic search, or hybrid search. Accepts either documentId+extractionFingerprint or a one-shot source path. Defaults to citationDetail "compact".',
         inputSchema: SearchSchema,
         outputSchema: OutputSchemas.pdf_search,
         annotations: READ_ONLY,
@@ -269,15 +304,23 @@ export function createServer(manager) {
 
     server.registerTool('pdf_search_documents', {
         title: 'Search across open PDFs',
-        description: 'Rank cited keyword or phrase matches across two to eight open PDF generations in a single call. Supply each exact document reference from pdf_open. Results identify the PDF, page, and matching elements and report text coverage for each document.',
+        description: 'Rank cited keyword or phrase matches across two to eight open PDF generations in a single call. Supports citationDetail "compact" (default) and granularity "page".',
         inputSchema: SearchDocumentsSchema,
         outputSchema: OutputSchemas.pdf_search_documents,
         annotations: READ_ONLY,
     }, toolHandler('pdf_search_documents', args => manager.searchDocuments(args)));
 
+    server.registerTool('pdf_search_folder', {
+        title: 'Search local folder of PDFs',
+        description: 'Bounded multi-PDF search across up to 32 PDF files in an allowed local directory. Ranks cited matches across files in one call.',
+        inputSchema: SearchFolderSchema,
+        outputSchema: OutputSchemas.pdf_search_folder,
+        annotations: READ_ONLY,
+    }, toolHandler('pdf_search_folder', args => manager.searchFolder(args)));
+
     server.registerTool('pdf_get_pages', {
         title: 'Get PDF page elements',
-        description: 'Return deterministic cited elements for selected pages under explicit response budgets and signed cursors. Start textual questions with mode text, outputFormat "markdown", and citationDetail "compact" for low-context cited reading (~10x smaller than structured JSON). Escalate only relevant pages to balanced, fidelity, or pdf_render_page with imageDelivery "inline" when visual evidence is needed.',
+        description: 'Return deterministic cited elements for selected pages under explicit response budgets and signed cursors. Accepts either documentId+extractionFingerprint or a one-shot source path. Start textual questions with mode text, outputFormat "markdown", and citationDetail "compact" (or structured detail "compact") for low-context reading.',
         inputSchema: GetPagesSchema,
         outputSchema: OutputSchemas.pdf_get_pages,
         annotations: READ_ONLY,
@@ -285,7 +328,7 @@ export function createServer(manager) {
 
     server.registerTool('pdf_get_element', {
         title: 'Get PDF element',
-        description: 'Resolve one element within the supplied extraction generation. For tables, defaults to tableDetail "full" (per-cell geometry and spans); pass tableDetail "compact" to return full rows, text, and table bbox without per-cell arrays. Use tableSelection with one-based inclusive ranges within canonical table bounds. Stale references are rejected.',
+        description: 'Resolve one element within the supplied extraction generation. Accepts either documentId+extractionFingerprint or a one-shot source path. For tables, pass tableDetail "compact" when per-cell bounding boxes are not needed.',
         inputSchema: GetElementSchema,
         outputSchema: OutputSchemas.pdf_get_element,
         annotations: READ_ONLY,
@@ -293,15 +336,23 @@ export function createServer(manager) {
 
     server.registerTool('pdf_render_page', {
         title: 'Render PDF page',
-        description: 'Render a bounded page or crop only when text retrieval identifies a need for visual evidence (such as scanned pages, low-confidence OCR, or complex visual tables). Pass imageDelivery "inline" to receive an inline image block directly (auto uses a resource link).',
+        description: 'Render a bounded page or crop only when text retrieval identifies a need for visual evidence (scanned pages, low-confidence OCR, or complex visual tables). Accepts either documentId+extractionFingerprint or a one-shot source path. Pass imageDelivery "inline" for inline image blocks.',
         inputSchema: RenderPageSchema,
         outputSchema: OutputSchemas.pdf_render_page,
         annotations: READ_ONLY,
     }, toolHandler('pdf_render_page', args => manager.renderPage(args), { assetResult: true }));
 
+    server.registerTool('pdf_verify_claim', {
+        title: 'Verify claim against cited PDF elements',
+        description: 'Verify a factual or quantitative claim against authoritative canonical PDF elements using Stage 1 deterministic numeric/unit/year/derived-math checks plus optional Stage 2 semantic decision models (e.g. TypeSafe AI Jev), returning a signed HMAC-SHA256 attestation.',
+        inputSchema: VerifyClaimSchema,
+        outputSchema: OutputSchemas.pdf_verify_claim,
+        annotations: READ_ONLY,
+    }, toolHandler('pdf_verify_claim', args => manager.verifyClaim(args)));
+
     server.registerTool('pdf_close', {
         title: 'Close PDF document',
-        description: 'Release the caller reference. Process-local data is deleted when the final reference closes; persistent cache deletion is explicit.',
+        description: 'Release the caller reference by documentId+extractionFingerprint or by sourceId alone. Process-local data is deleted when the final reference closes; persistent cache deletion is explicit.',
         inputSchema: CloseSchema,
         outputSchema: OutputSchemas.pdf_close,
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },

@@ -12,7 +12,7 @@ test('BM25 is deterministic, Unicode normalized, positioned, and indexes metadat
     assert.deepEqual(tokenize('Q3年度 レポート'), ['q3', '年', '度', 'レ', 'ポ', 'ー', 'ト']);
     const index = buildBm25(model);
     assert.deepEqual(index, buildBm25(model));
-    assert.ok(index.documents.every(document => Object.keys(document.positions).length));
+    assert.ok(Object.keys(index.postings).length > 0 && index.documents.every(document => document.length > 0));
     assert.equal(searchBm25(index, 'Revenue Overview')[0].type, 'outline');
     assert.equal(searchBm25(index, 'Synthetic Alpha')[0].type, 'metadata');
     assert.ok(searchBm25(index, 'deterministic').every(result => result.citation.extractionFingerprint === model.extractionFingerprint));
