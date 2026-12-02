@@ -68,13 +68,18 @@ export function renderMupdfPageToCanvas(mupdfDoc, pageNum, viewport = null, clip
                 pixmap.destroy();
             }
         }
-        const pixmap = page.toPixmap(
-            matrix,
-            mupdf.ColorSpace.DeviceRGB,
-            true,
-            true,
-        );
+        const outW = Math.max(1, Math.ceil(baseWidth * scaleX));
+        const outH = Math.max(1, Math.ceil(baseHeight * scaleY));
+        const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, outW, outH], true);
         try {
+            pixmap.clear(255);
+            const device = new mupdf.DrawDevice(mupdf.Matrix.identity, pixmap);
+            try {
+                page.run(device, [scaleX, 0, 0, scaleY, -x0 * scaleX, -y0 * scaleY]);
+                device.close();
+            } finally {
+                device.destroy();
+            }
             return rgbPixmapToCanvas(pixmap);
         } finally {
             pixmap.destroy();

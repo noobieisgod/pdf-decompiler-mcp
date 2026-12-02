@@ -6,23 +6,23 @@ import {
 } from '../config/constants.mjs';
 
 function hfKey(item, pageHeight) {
+    const headerZone = Math.max(HEADER_ZONE_PT, pageHeight * 0.085);
+    const footerZone = Math.max(FOOTER_ZONE_PT, pageHeight * 0.085);
     const fromTop = item.yTop;
-    const fromBottom = pageHeight - item.yTop;
-    if (fromTop < HEADER_ZONE_PT) {
+    const fromBottom = pageHeight - (item.yTop + (item.h || 0));
+    if (fromTop < headerZone) {
         return `H${Math.round(fromTop / HF_Y_BUCKET)}`;
     }
-    if (fromBottom < FOOTER_ZONE_PT) {
-        return `F${Math.round(fromBottom / HF_Y_BUCKET)}`;
+    if (fromBottom < footerZone) {
+        return `F${Math.round(Math.max(0, fromBottom) / HF_Y_BUCKET)}`;
     }
     return null;
 }
 
 function normalizeHFText(text) {
-    return text
-        .trim()
-        .replace(/\d+/g, '#')
-        .replace(/\s+/g, ' ')
-        .toLowerCase();
+    const cleaned = text.trim().replace(/\d+/g, '#').replace(/\s+/g, ' ').toLowerCase();
+    if (/^[ivxlcdm]+$/.test(cleaned)) return '#';
+    return cleaned;
 }
 
 export function hfSignature(item, pageHeight) {

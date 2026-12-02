@@ -12,7 +12,7 @@ const ENDPOINT_TOLERANCE = 3;
 const MAX_RULE_THICKNESS = 5;
 const MIN_WORD_OVERLAP = 0.8;
 const MIN_CELL_PIXELS = 8;
-const NUMERIC_CELL = /^(?:[+−-]?\(?\p{Nd}+(?:[.,]\p{Nd}+)*[.,]?(?:[%‰]|\))?|N[/.]?M\.?|N\/A|[—–-])$/iu;
+const NUMERIC_CELL = /^(?:[+−-]?\(?[$€£¥]?\p{Nd}+(?:[.,]\p{Nd}+)*[.,]?(?:[%‰]|\))?|N[/.]?M\.?|N\/A|[—–-])$/iu;
 const MIN_FINANCIAL_ROWS = 4;
 const FINANCIAL_COLUMN_TOLERANCE = 5;
 

@@ -209,20 +209,36 @@ async function renderPageCanvasAttempt(pdfjsPage, viewport, useCanvasFactory) {
     return fullCanvas;
 }
 
+function canvasVisibleRatioFast(canvas) {
+    const w = canvas?.width || 0;
+    const h = canvas?.height || 0;
+    if (!w || !h) return 0;
+    const ctx = canvas.getContext('2d');
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const stride = Math.max(1, Math.floor(Math.min(w, h) / 64));
+    let sampled = 0;
+    let visible = 0;
+    for (let y = 0; y < h; y += stride) {
+        for (let x = 0; x < w; x += stride) {
+            const idx = ((y * w) + x) * 4;
+            sampled += 1;
+            if (data[idx + 3] > 8 && (data[idx] < 248 || data[idx + 1] < 248 || data[idx + 2] < 248)) visible += 1;
+        }
+    }
+    return sampled > 0 ? visible / sampled : 0;
+}
+
 export async function renderPageCanvas(pdfjsPage, viewport) {
     let best = null;
     let lastError = null;
     for (const useCanvasFactory of [false, true]) {
         try {
             const canvas = await renderPageCanvasAttempt(pdfjsPage, viewport, useCanvasFactory);
-            const encoded = await encodeCanvasWithDiagnostics(canvas, 'page', {
-                stage: 'renderPageCanvas',
-                strategy: useCanvasFactory ? 'node_canvas_factory' : 'direct_canvas_context',
-            }, 'png');
-            if (!best || encoded.metrics.pngBytes > best.encoded.metrics.pngBytes) {
-                best = { canvas, encoded, useCanvasFactory };
+            const visibleRatio = canvasVisibleRatioFast(canvas);
+            if (!best || visibleRatio > best.visibleRatio) {
+                best = { canvas, visibleRatio, useCanvasFactory };
             }
-            if (encoded.ok) {
+            if (visibleRatio >= 0.002) {
                 return canvas;
             }
         } catch (err) {
@@ -412,7 +428,14 @@ async function renderResolvedObjectImageWithTrust(imgData, name, targetDim, plac
     };
 }
 
+function isSyntheticInlineName(name) {
+    return typeof name === 'string' && /^(?:inline|repeat)-\d+$/.test(name);
+}
+
 async function renderDirectObjectImage(pdfjsPage, name, targetDim, context = {}) {
+    if (isSyntheticInlineName(name)) {
+        throw new Error(`Synthetic inline image ${name} is not stored in page objs`);
+    }
     let directError = null;
     let imgData = null;
     try {
@@ -449,6 +472,9 @@ async function renderDirectObjectImagePrimary(pdfjsPage, name, targetDim, placem
 }
 
 async function renderDirectObjectImageAfterRender(pdfjsPage, name, targetDim, placement, plan, viewport, context = {}) {
+    if (isSyntheticInlineName(name)) {
+        throw new Error(`Synthetic inline image ${name} is not stored in page objs`);
+    }
     debugRender('direct-object-after-render-start', JSON.stringify({
         stage: 'direct-object-after-render',
         imageName: name,
@@ -803,7 +829,9 @@ export async function getImagePlacements(pdfjsPage, viewport) {
         const nearWhite = fillColor && fillColor.every(value => value >= 0.97);
         if (nearWhite && ratio >= 0.95) return;
         vectorPaintCount += 1;
-        vectorBounds.push({ ...pathBounds, precision: pathUncertain ? 'unknown' : 'approximate' });
+        if (vectorBounds.length < 2048) {
+            vectorBounds.push({ ...pathBounds, precision: pathUncertain ? 'unknown' : 'approximate' });
+        }
         if (pathBounds.width >= viewport.width / 3 && fillOps.has(op)) {
             if (pathBounds.height >= 4 && pathBounds.height <= 40) rowBands += 1;
             // PDF.js can report one outer box for several filled rectangles.
@@ -827,6 +855,15 @@ export async function getImagePlacements(pdfjsPage, viewport) {
             }
         } else if (fn === OPS.transform) {
             ctm = multiplyTransform(ctm, args);
+        } else if (fn === OPS.setFillGray) {
+            const g = Number(args?.[0]);
+            if (Number.isFinite(g)) fillColor = [g, g, g];
+        } else if (fn === OPS.setFillCMYKColor) {
+            const c = Number(args?.[0]) || 0;
+            const m = Number(args?.[1]) || 0;
+            const y = Number(args?.[2]) || 0;
+            const k = Number(args?.[3]) || 0;
+            fillColor = [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];
         } else if (fn === OPS.setFillRGBColor) {
             if (typeof args?.[0] === 'string' && /^#[a-f0-9]{6}$/i.test(args[0])) {
                 fillColor = [1, 3, 5].map(index => Number.parseInt(args[0].slice(index, index + 2), 16) / 255);
@@ -891,14 +928,40 @@ export async function getImagePlacements(pdfjsPage, viewport) {
             pathUncertain = false;
         }
     }
-    const rasterUnion = unionBBoxes([...placements.values()].map(value => value.bbox), viewport.width, viewport.height);
+    const gridCoverage = boxes => {
+        if (!boxes.length) return 0;
+        const N = 32;
+        const grid = new Uint8Array(N * N);
+        let filled = 0;
+        for (const box of boxes) {
+            if (!box) continue;
+            const c0 = Math.max(0, Math.min(N - 1, Math.floor((box.x / viewport.width) * N)));
+            const c1 = Math.max(0, Math.min(N - 1, Math.ceil(((box.x + box.width) / viewport.width) * N) - 1));
+            const r0 = Math.max(0, Math.min(N - 1, Math.floor((box.y / viewport.height) * N)));
+            const r1 = Math.max(0, Math.min(N - 1, Math.ceil(((box.y + box.height) / viewport.height) * N) - 1));
+            for (let r = r0; r <= r1; r += 1) {
+                for (let c = c0; c <= c1; c += 1) {
+                    const idx = r * N + c;
+                    if (!grid[idx]) {
+                        grid[idx] = 1;
+                        filled += 1;
+                    }
+                }
+            }
+        }
+        return Math.min(1, filled / (N * N));
+    };
+    const rasterBoxes = [...placements.values()].map(value => value.bbox).filter(Boolean);
+    const rasterCov = rasterBoxes.length === 1
+        ? Math.min(1, (rasterBoxes[0].width * rasterBoxes[0].height) / pageArea)
+        : gridCoverage(rasterBoxes);
     const vectorUnion = unionBBoxes(vectorBounds, viewport.width, viewport.height);
     return {
         placements,
         mayHaveRowBands: rowBands >= 4 || wideCompoundFill,
         visualSignals: {
             rasterCount: placements.size,
-            rasterCoverage: { value: rasterUnion ? Math.min(1, rasterUnion.width * rasterUnion.height / pageArea) : 0, precision: 'approximate' },
+            rasterCoverage: { value: rasterCov, precision: 'approximate' },
             vectorPaintCount,
             vectorCoverage: vectorUnion
                 ? { value: Math.min(1, vectorUnion.width * vectorUnion.height / pageArea), precision: uncertain ? 'approximate' : 'approximate' }

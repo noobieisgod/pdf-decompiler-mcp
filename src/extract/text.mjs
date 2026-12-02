@@ -80,10 +80,7 @@ function buildLineSegments(rawItems, viewport, joinLine) {
     const medH = medianValue(items.map(item => item.h || item.bbox?.height), 10);
     const baseYTol = Math.max(1.8, Math.min(medH * 0.42, 10));
 
-    const sorted = [...items].sort((a, b) => {
-        const dy = a.yTop - b.yTop;
-        return Math.abs(dy) > baseYTol ? dy : a.x - b.x;
-    });
+    const sorted = [...items].sort((a, b) => a.yTop - b.yTop || a.x - b.x);
 
     const rows = [];
     let current = [];
@@ -674,7 +671,11 @@ function buildHorizontalTextBlocks(items, viewport, joinLine = geometryJoinLine)
         const fontSizes = segments.map(segment => segment.maxFontSize).sort((a, b) => a - b);
         const medianSegFont = fontSizes[Math.floor(fontSizes.length / 2)] || medH;
         const dividers = segments
-            .filter(segment => segment.text.length <= 80 && segment.width >= 80 && segment.maxFontSize >= medianSegFont * 1.5 && segment.height <= medianSegFont * 3)
+            .filter(segment => segment.text.length <= 80 && segment.width >= 80 && segment.maxFontSize >= medianSegFont * 1.5 && segment.height <= medianSegFont * 3
+                && (segment.width >= width * 0.45 || !segments.some(other => other !== segment
+                    && other.width >= width * 0.18 && !/^\d{1,4}$/.test(other.text.trim())
+                    && Math.min(other.yBottom, segment.yBottom) > Math.max(other.yTop, segment.yTop)
+                    && (other.right < segment.x - medH || other.x > segment.right + medH))))
             .sort((a, b) => a.yTop - b.yTop || a.sourceIndex - b.sourceIndex);
         if (dividers.length >= 1) {
             const dividerSet = new Set(dividers);
@@ -764,10 +765,7 @@ export function getDominantBlockRole(textBlocks) {
 }
 
 export function groupItemsIntoRows(items) {
-    const sorted = [...items].sort((a, b) => {
-        const dy = a.yTop - b.yTop;
-        return Math.abs(dy) > 4 ? dy : a.x - b.x;
-    });
+    const sorted = [...items].sort((a, b) => a.yTop - b.yTop || a.x - b.x);
     const rows = [];
     for (const item of sorted) {
         const row = rows.find(existing => Math.abs(existing[0].yTop - item.yTop) <= 4);
@@ -777,6 +775,7 @@ export function groupItemsIntoRows(items) {
             rows.push([item]);
         }
     }
+    for (const row of rows) row.sort((a, b) => a.x - b.x);
     return rows;
 }
 

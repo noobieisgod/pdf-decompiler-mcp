@@ -342,7 +342,62 @@ function columnLooksLikeWrappedProse(vals) {
 function isNumericCell(text) {
     const v = text.trim();
     if (!v || v.length > 32) return false;
-    return /(?:^|\s)[+−-]?[$€£¥]?(?:\d+[.,]?\d*|\d*\.\d+)%?(?:\s|$)/.test(v);
+    return /(?:^|\s)[+−-]?\(?[$€£¥]?\s*(?:\d+(?:[.,\s]\d+)*|\d*\.\d+)\)?%?(?:\s|$)/.test(v);
+}
+
+function mergeCurrencyOnlyColumns(rows, cells) {
+    const nCols = rows[0]?.length || 0;
+    if (nCols < 3 || rows.length < 2) return { rows, cells };
+    const mergeIntoRight = new Set();
+    for (let c = 0; c < nCols - 1; c += 1) {
+        let symCount = 0;
+        let nonEmpty = 0;
+        let rightNumMatches = 0;
+        for (let r = 0; r < rows.length; r += 1) {
+            const val = (rows[r][c] || '').trim();
+            if (!val) continue;
+            nonEmpty += 1;
+            if (/^[$€£¥]$/.test(val)) {
+                symCount += 1;
+                if (isNumericCell(rows[r][c + 1] || '')) rightNumMatches += 1;
+            }
+        }
+        if (nonEmpty >= 1 && symCount / nonEmpty >= 0.85 && rightNumMatches >= 1) {
+            const hasSpans = cells?.some(row => (row[c]?.columnSpan ?? 1) > 1 || (row[c + 1]?.columnSpan ?? 1) > 1);
+            if (!hasSpans) mergeIntoRight.add(c);
+        }
+    }
+    if (!mergeIntoRight.size) return { rows, cells };
+    const newRows = rows.map(row => {
+        const out = [];
+        for (let c = 0; c < nCols; c += 1) {
+            if (mergeIntoRight.has(c)) continue;
+            const prevSym = c > 0 && mergeIntoRight.has(c - 1) ? (row[c - 1] || '').trim() : '';
+            const cur = (row[c] || '').trim();
+            out.push(prevSym && cur ? `${prevSym} ${cur}` : (cur || prevSym));
+        }
+        return out;
+    });
+    const newCells = cells
+        ? cells.map((row, r) => {
+            const out = [];
+            for (let c = 0; c < nCols; c += 1) {
+                if (mergeIntoRight.has(c)) continue;
+                const cell = row[c];
+                const prevCell = c > 0 && mergeIntoRight.has(c - 1) ? row[c - 1] : null;
+                if (prevCell && prevCell.text?.trim()) {
+                    const mergedBox = prevCell.bbox && cell?.bbox
+                        ? unionBBoxes([prevCell.bbox, cell.bbox])
+                        : (cell?.bbox || prevCell.bbox || null);
+                    out.push({ ...cell, text: newRows[r][out.length], bbox: mergedBox });
+                } else {
+                    out.push(cell);
+                }
+            }
+            return out;
+        })
+        : null;
+    return { rows: newRows, cells: newCells };
 }
 
 function looksLikeProseGrid(rows) {
@@ -685,12 +740,21 @@ function extractLatticeTables(hLines, vLines, items, viewport, medH, readWords) 
         const activeTotalCells = nonEmptyRowIdx.length * nCols;
         if (activeTotalCells >= 25 && populatedCells / activeTotalCells < 0.12) continue;
 
+        const keptRowSet = new Set(nonEmptyRowIdx);
         let finalRows = nonEmptyRowIdx.length === nRows ? gridRows : nonEmptyRowIdx.map(r => gridRows[r]);
         let finalCells = nonEmptyRowIdx.length === nRows
             ? gridCells
-            : nonEmptyRowIdx.map(r => gridCells[r].map(cell => ({ ...cell, rowSpan: 1 })));
+            : nonEmptyRowIdx.map(r => gridCells[r].map(cell => {
+                if ((cell.rowSpan || 1) <= 1) return cell;
+                let surviving = 0;
+                for (let rr = r; rr < r + cell.rowSpan; rr += 1) {
+                    if (keptRowSet.has(rr)) surviving += 1;
+                }
+                return { ...cell, rowSpan: Math.max(1, surviving) };
+            }));
 
         ({ rows: finalRows, cells: finalCells } = pruneEmptyColumns(finalRows, finalCells));
+        ({ rows: finalRows, cells: finalCells } = mergeCurrencyOnlyColumns(finalRows, finalCells));
         if (looksLikeProseGrid(finalRows)) continue;
 
         const bbox = normalizeBBox(
@@ -1162,7 +1226,8 @@ function extractBooktabsTables(hLines, items, viewport, medH, alreadyConsumed, r
         const fillDensity = populated / (gridRows.length * nCols);
         if (nCols >= 6 && fillDensity < 0.25) continue;
 
-        const pruned = pruneEmptyColumns(gridRows, gridCells);
+        const prunedBase = pruneEmptyColumns(gridRows, gridCells);
+        const pruned = mergeCurrencyOnlyColumns(prunedBase.rows, prunedBase.cells);
         const bbox = normalizeBBox(
             unionBBoxes(
                 [...[...assignedItems].map(i => i.bbox).filter(Boolean), { x: left, y: tableTop, width: right - left, height: tableBottom - tableTop }],

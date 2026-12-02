@@ -188,11 +188,12 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                         }, pageNum, languages: ocrLanguages,
                             dpi: Math.round(retryScale * 72), deadline, scale: retryScale, maxDimension: maxOcrRetryDim }
                         : null;
-                    if (pageProfile.visualType === 'raster') {
+                    const isScanVisual = pageProfile.visualType === 'raster' || pageProfile.visualType === 'mixed';
+                    if (isScanVisual) {
                         const corrected = await runDeskewedOcr(canvas, pageNum, geometry, ocrLanguages, deadline, gridRetry).catch(() => null);
                         if (corrected) return corrected;
                     }
-                    const useOcrTableRecovery = pageProfile.visualType === 'raster' || Boolean(pageProfile.unmappedTextEncoding);
+                    const useOcrTableRecovery = isScanVisual || Boolean(pageProfile.unmappedTextEncoding);
                     const readTables = useOcrTableRecovery
                         ? result => extractScannedTables(canvas, geometry, result) : null;
                     const result = await runTesseractOcr(await canvas.encode('png'), pageNum, {
@@ -212,17 +213,18 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
                     return extracted;
                 };
                 const initialRaster = scaleCanvas(cachedFullCanvas, maxOcrDim);
-                const spread = pageProfile.visualType === 'raster' && renderPageCanvasOverride
+                const isScanVisual = pageProfile.visualType === 'raster' || pageProfile.visualType === 'mixed';
+                const spread = isScanVisual && renderPageCanvasOverride
                     ? await recognizeScannedSpread(initialRaster, viewport, renderPageCanvasOverride, maxOcrRetryDim, pageNum, ocrLanguages, deadline).catch(() => null)
                     : null;
                 const isHighestResolution = dimension => maxOcrRetryDim < dimension * MIN_OCR_RESOLUTION_RETRY_SCALE;
                 let ocrResult = spread ?? await recognize(initialRaster, isHighestResolution(Math.max(initialRaster.width, initialRaster.height)));
-                if (!spread && pageProfile.visualType === 'raster') {
+                if (!spread && isScanVisual) {
                     ocrResult = await retrySparseCjk(initialRaster, viewport, ocrResult, {
                         pageNum, languages: ocrLanguages, deadline, maxDimension: maxOcrRetryDim, renderPage: renderFullPageCanvas,
                     }).catch(() => ocrResult);
                 }
-                if (!ocrResult.ok && ocrResult.confidence && (pageProfile.visualType === 'raster' || pageProfile.unmappedTextEncoding)) {
+                if (!ocrResult.ok && (isScanVisual || pageProfile.unmappedTextEncoding)) {
                     let lastDimension = Math.max(initialRaster.width, initialRaster.height);
                     for (const dimension of [maxOcrDim, maxOcrRetryDim]) {
                         if (Date.now() >= deadline) break;
@@ -408,6 +410,8 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             const left = buildTextBlocks(positive.filter(item => item.x + item.w / 2 < spreadBoundary), viewport);
             const right = buildTextBlocks(positive.filter(item => item.x + item.w / 2 >= spreadBoundary), viewport);
             nativeLayout = { blocks: [...left.blocks, ...right.blocks], warnings: [...left.warnings, ...right.warnings] };
+        } else if (tables.length === 0) {
+            nativeLayout = initialLayout;
         } else {
             nativeLayout = buildTextBlocks(nonTableItems, viewport);
         }

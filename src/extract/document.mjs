@@ -506,7 +506,13 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
             }));
             debugTiming('extract:process-done', `pages=${chunkPageNums.join(',')}`, `${Date.now() - startedAt}ms`);
             rawPageResults.push(...chunkResults);
-            decompressedBytes += Buffer.byteLength(JSON.stringify(chunkResults));
+            for (const pageRes of chunkResults) {
+                decompressedBytes += (pageRes.text?.length || 0) * 2 + 512;
+                for (const block of pageRes.rawTextBlocks || []) decompressedBytes += (block.text?.length || 0) * 2 + 128;
+                for (const table of pageRes.rawTables || []) decompressedBytes += (table.rows?.length || 0) * 128;
+                for (const img of pageRes.rawImages || []) decompressedBytes += (img.data?.length || 0) + 256;
+                if (pageRes.rawPageImage?.data) decompressedBytes += pageRes.rawPageImage.data.length + 256;
+            }
             if (decompressedBytes > (options.maxDecompressedBytes ?? 512 * 1024 * 1024)) {
                 await documentBackend.destroy();
                 throw new Error(`Decompressed page output exceeded limit ${options.maxDecompressedBytes ?? 512 * 1024 * 1024}`);

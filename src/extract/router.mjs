@@ -45,10 +45,18 @@ export function hasUnmappedFontEncoding(bodyItems, textEncoding = null) {
     return (unmappedChars / compact.length) >= 0.25;
 }
 
+function countNativeWords(joined) {
+    if (!joined) return 0;
+    const cjkChars = (joined.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/gu) || []).length;
+    const nonCjk = joined.replace(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+/gu, ' ').trim();
+    const latinWords = nonCjk ? nonCjk.split(/\s+/).length : 0;
+    return latinWords + Math.ceil(cjkChars / 2);
+}
+
 export function buildPageProfile(pageNum, bodyItems, textBlocks, imagePlacements, viewport, annotations, strippedByBoilerplate, operatorSignals = null, textEncoding = null) {
     const joined = bodyItems.map(item => item.str).join(' ').trim();
     const unmappedTextEncoding = hasUnmappedFontEncoding(bodyItems, textEncoding);
-    const wordCount = joined ? joined.split(/\s+/).length : 0;
+    const wordCount = countNativeWords(joined);
     const textChars = joined.length;
     const imageCoverage = operatorSignals?.rasterCoverage?.value ?? getImageCoverage(imagePlacements, viewport);
     const pageArea = Math.max(1, viewport.width * viewport.height);
@@ -84,16 +92,16 @@ export function buildPageProfile(pageNum, bodyItems, textBlocks, imagePlacements
             ? 'visual'
             : dominantRole === 'list'
             ? 'structured_text'
-            : imageCoverage >= 0.25
-                && largestImageCoverage >= 0.15
-                && wordCount > 0
-                && wordCount <= 48
-                && textDensity < ROUTE_TEXT_DENSITY
-                ? 'visual'
-                : imageCoverage >= SCAN_MIN_IMAGE_COVERAGE
-                    && wordCount <= SCAN_MAX_NATIVE_WORDS
-                    && textDensity < (ROUTE_TEXT_DENSITY * 0.5)
-                    ? 'scan_like'
+            : imageCoverage >= SCAN_MIN_IMAGE_COVERAGE
+                && wordCount <= SCAN_MAX_NATIVE_WORDS
+                && textDensity < (ROUTE_TEXT_DENSITY * 0.5)
+                ? 'scan_like'
+                : imageCoverage >= 0.25
+                    && largestImageCoverage >= 0.15
+                    && wordCount > 0
+                    && wordCount <= 48
+                    && textDensity < ROUTE_TEXT_DENSITY
+                    ? 'visual'
                     : 'text',
         annotationsCount: annotations?.length ?? 0,
         pageFingerprint: hashString(normalizedBlocks.join('|') || `${wordCount}|${imagePlacements.size}|${dominantRole}`),
@@ -148,6 +156,17 @@ export function decidePageRouting(profile) {
             filteredReason: null,
         };
     }
+    if (profile.contentClassHint === 'scan_like'
+        || (profile.wordCount <= SCAN_MAX_NATIVE_WORDS
+            && profile.imageCoverage >= SCAN_MIN_IMAGE_COVERAGE
+            && profile.textDensity < (ROUTE_TEXT_DENSITY * 0.5))) {
+        return {
+            extractionMode: 'ocr',
+            routingMode: 'page_ocr',
+            contentClass: 'scan_like',
+            filteredReason: null,
+        };
+    }
     if (profile.contentClassHint === 'visual'
         || (profile.imageCoverage >= ROUTE_VISUAL_IMAGE_COVERAGE
             && profile.largestImageCoverage >= 0.15
@@ -167,17 +186,6 @@ export function decidePageRouting(profile) {
             extractionMode: 'visual_fallback',
             routingMode: 'page_visual_fallback',
             contentClass: 'visual',
-            filteredReason: null,
-        };
-    }
-    if (profile.contentClassHint === 'scan_like'
-        || (profile.wordCount <= SCAN_MAX_NATIVE_WORDS
-            && profile.imageCoverage >= SCAN_MIN_IMAGE_COVERAGE
-            && profile.textDensity < (ROUTE_TEXT_DENSITY * 0.5))) {
-        return {
-            extractionMode: 'ocr',
-            routingMode: 'page_ocr',
-            contentClass: 'scan_like',
             filteredReason: null,
         };
     }
