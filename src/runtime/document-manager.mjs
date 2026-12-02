@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import pkg from '../../package.json' with { type: 'json' };
@@ -15,7 +16,7 @@ import { applyFairPageBudget, applyResultBudget, estimatedTokensForBytes, HARD_B
 import { CursorCodec } from './cursor.mjs';
 import { selectTable } from './table-selection.mjs';
 import { buildTableContext, findMatchingTableRowIndexes } from './table-context.mjs';
-import { runExtractionSubprocess, runRenderSubprocess } from './subprocess.mjs';
+import { closeRenderWorkerPool, runExtractionSubprocess, runRenderSubprocess } from './subprocess.mjs';
 import { timingMark } from './timing.mjs';
 
 const dependencyFingerprint = fingerprint({
@@ -165,6 +166,7 @@ export class DocumentManager {
         this.closedStates = new Set();
         this.closedHandles = new Map();
         this.openLocks = new Map();
+        this.sharedEmbedder = null;
         this.closing = false;
     }
 
@@ -199,6 +201,12 @@ export class DocumentManager {
         }
     }
 
+    async getPdfBytes(state) {
+        if (state.pdfBytes) return state.pdfBytes;
+        if (state.pdfPath) return fs.readFile(state.pdfPath);
+        throw new PdfDecompilerError('cache_generation_missing', 'The source PDF bytes are unavailable.');
+    }
+
     async activate(model, pdfBytes, { persisted = false, semantic = null, extractionConfig = this.config } = {}) {
         const key = stateKey(model.documentId, model.extractionFingerprint);
         const existing = this.states.get(key);
@@ -207,12 +215,13 @@ export class DocumentManager {
         const diskBacked = !model.partial && !hasDeferred && this.config.cache.mode !== 'none';
         if (diskBacked && !persisted) await this.cache.saveGeneration(model, pdfBytes);
         const leaseId = diskBacked ? await this.cache.acquireLease(model.documentId, model.extractionFingerprint) : null;
+        const pdfPath = diskBacked ? this.cache.sourcePdfPath(model.documentId, model.extractionFingerprint) : null;
         const state = {
             model,
-            pdfBytes,
+            pdfBytes: diskBacked ? null : pdfBytes,
+            pdfPath,
             bm25Promise: null,
             semantic,
-            embedder: null,
             indexes: indexModel(model),
             derivedAssets: new Map(),
             leaseId,
@@ -266,9 +275,12 @@ export class DocumentManager {
         }
     }
 
-    async open(args) {
+    async open(args = {}) {
         if (args.cursor) return this.continueOpen(args);
         if (args.source === undefined && args.sourceId) return this.openFromHandle(args);
+        if (args.source === undefined || args.source === null || args.source === '') {
+            throw new PdfDecompilerError('invalid_arguments', 'pdf_open requires source, cursor, or an active sourceId.');
+        }
         const extractionConfig = { ...this.config, ocrPolicy: args.ocrPolicy || this.config.ocrPolicy };
         if (extractionConfig.ocrPolicy !== 'off' && (extractionConfig.ocrEngine || 'tesseract') === 'tesseract'
             && extractionConfig.ocrLanguages && extractionConfig.ocrLanguages !== 'eng') {
@@ -345,9 +357,11 @@ export class DocumentManager {
 
     async openActiveScope(state, { pages, maxImageDimension }) {
         const requestedPages = openScopePages(pages, state.model.totalPages);
-        if (!pages) return { cacheHit: true, requestedPages };
+        if (!pages && !state.model.partial) return { cacheHit: true, requestedPages };
         const pageMap = new Map(state.model.pages.map(page => [page.number, page]));
-        const toExtract = requestedPages.filter(page => !pageMap.has(page) || hasDeferredOcr(pageMap.get(page)));
+        const toExtract = pages
+            ? requestedPages.filter(page => !pageMap.has(page) || hasDeferredOcr(pageMap.get(page)))
+            : requestedPages.filter(page => !pageMap.has(page));
         if (toExtract.length) await this.extendOpen(state, pageIntervals(toExtract), maxImageDimension);
         return { cacheHit: toExtract.length === 0, requestedPages };
     }
@@ -403,8 +417,10 @@ export class DocumentManager {
     }
 
     async extendOpen(state, pages, maxImageDim) {
-        const extracted = await runExtractionSubprocess(state.pdfBytes, state.extractionConfig, { pages, maxImageDim });
-        const incoming = buildCanonicalModel(state.pdfBytes, extracted.result, state.extractionConfig, dependencyFingerprint);
+        const pdfBytes = await this.getPdfBytes(state);
+        const extracted = await runExtractionSubprocess(pdfBytes, state.extractionConfig, { pages, maxImageDim });
+        const incoming = buildCanonicalModel(pdfBytes, extracted.result, state.extractionConfig, dependencyFingerprint);
+        await this.waitForOperations(state);
         const model = mergeCanonicalModels(state.model, incoming);
         const missing = missingPageIntervals(model.totalPages, model.pages.map(page => page.number));
         model.partial = missing.length
@@ -420,9 +436,11 @@ export class DocumentManager {
         const indexes = indexModel(model);
         const hasDeferred = model.pages.some(hasDeferredOcr);
         if (!model.partial && !hasDeferred && !state.persisted && this.config.cache.mode !== 'none') {
-            await this.cache.saveGeneration(model, state.pdfBytes);
+            await this.cache.saveGeneration(model, pdfBytes);
             state.leaseId = await this.cache.acquireLease(model.documentId, model.extractionFingerprint);
             state.persisted = true;
+            state.pdfPath = this.cache.sourcePdfPath(model.documentId, model.extractionFingerprint);
+            state.pdfBytes = null;
         }
         Object.assign(state, { model, bm25Promise: null, indexes, semantic: null, diagnostics: extracted.diagnostics });
     }
@@ -466,13 +484,20 @@ export class DocumentManager {
 
     async documentInfo(args) {
         return this.withOperation(args.documentId, args.extractionFingerprint, async state => {
-        const counts = Object.fromEntries(['block', 'table', 'figure', 'annotation', 'link'].map(type => [type, state.model.elements.filter(item => item.type === type).length]));
+        const counts = { block: 0, table: 0, figure: 0, annotation: 0, link: 0 };
+        let tableRows = 0;
+        let tableCells = 0;
+        for (const item of state.model.elements) {
+            if (Object.hasOwn(counts, item.type)) counts[item.type] += 1;
+            if (item.type === 'table') {
+                tableRows += item.totalRows;
+                tableCells += item.cells.length;
+            }
+        }
         const { elements: _elements, assets: _assets, warnings, ...document } = modelView(state.model);
         const markdownUri = markdownResourceUri(state.model);
         const serializerFingerprint = markdownUri.split('/').at(-2);
-        const cachedMarkdown = completeDocument(state.model) ? await this.cache.loadDerivedMarkdown(state.model.documentId, state.model.extractionFingerprint, serializerFingerprint) : null;
-        const tableRows = state.model.elements.filter(element => element.type === 'table').reduce((sum, table) => sum + table.totalRows, 0);
-        const tableCells = state.model.elements.filter(element => element.type === 'table').reduce((sum, table) => sum + table.cells.length, 0);
+        const cachedMarkdown = completeDocument(state.model) ? await this.cache.hasDerivedMarkdown(state.model.documentId, state.model.extractionFingerprint, serializerFingerprint) : false;
         const exportWithinLimits = state.model.elements.length <= this.config.markdown.maxElements
             && tableRows <= this.config.markdown.maxTableRows && tableCells <= this.config.markdown.maxTableCells;
         return {
@@ -505,23 +530,26 @@ export class DocumentManager {
         }
         const options = { pages: args.pages, elementTypes: args.elementTypes, phrase: strategy === 'phrase', granularity };
         const warnings = [];
-        const bm25Results = searchBm25(await this.bm25ForSearch(state), args.query, options);
+        let bm25Results = strategy !== 'semantic' ? searchBm25(await this.bm25ForSearch(state), args.query, options) : null;
         let results = bm25Results;
         if (strategy === 'semantic' || strategy === 'hybrid') {
             if (!this.config.semantic.enabled) {
                 warnings.push({ code: 'semantic_disabled', message: 'Semantic retrieval is disabled; BM25 results were returned.' });
+                bm25Results ||= searchBm25(await this.bm25ForSearch(state), args.query, options);
+                results = bm25Results;
             } else {
                 try {
-                    state.embedder ||= await this.embedderFactory(this.config, path.join(this.cache.root, 'models'), this.injectedEmbedder);
-                    const semantic = (state.model === model ? state.semantic : null) || await buildSemanticIndex(model, state.embedder);
+                    this.sharedEmbedder ||= await this.embedderFactory(this.config, path.join(this.cache.root, 'models'), this.injectedEmbedder);
+                    const semantic = (state.model === model ? state.semantic : null) || await buildSemanticIndex(model, this.sharedEmbedder);
                     if (state.model === model && state.semantic !== semantic) {
                         state.semantic = semantic;
                         if (state.persisted) await this.cache.saveSemanticIndex(model.documentId, model.extractionFingerprint, semantic);
                     }
-                    const semanticResults = await searchSemantic(semantic, args.query, state.embedder, options);
+                    const semanticResults = await searchSemantic(semantic, args.query, this.sharedEmbedder, options);
                     results = strategy === 'semantic' ? semanticResults : reciprocalRankFusion([bm25Results, semanticResults], 60);
                 } catch {
                     warnings.push({ code: 'semantic_unavailable', message: 'Semantic retrieval failed; BM25 results were returned.' });
+                    bm25Results ||= searchBm25(await this.bm25ForSearch(state), args.query, options);
                     results = bm25Results;
                 }
             }
@@ -696,11 +724,14 @@ export class DocumentManager {
         const position = restored?.position || { offsets: requestedPages.map(() => 0), pageIndex: 0 };
         const include = new Set(includeElementTypes);
         const exclude = new Set(excludeElementTypes);
+        const hasInclude = include.size > 0;
         const pageItems = requestedPages.map(page => {
             const ids = state.indexes.pages.get(page)?.elementIds ?? [];
-            const items = ids.map(id => state.indexes.elements.get(id)).filter(element => element
-                && !exclude.has(element.type) && (element.type !== 'figure' || include.has('figure')
-                    || mode === 'fidelity' || (mode === 'balanced' && element.caption)));
+            const items = ids.map(id => state.indexes.elements.get(id)).filter(element => {
+                if (!element || exclude.has(element.type)) return false;
+                if (hasInclude) return include.has(element.type);
+                return element.type !== 'figure' || mode === 'fidelity' || (mode === 'balanced' && element.caption);
+            });
             return { page, items };
         });
         const wireResponseBytes = Math.min(resolvedBudget.responseBytes, args._wireResponseBytes ?? resolvedBudget.responseBytes);
@@ -714,9 +745,11 @@ export class DocumentManager {
             const fragment = outputFormat === 'markdown' ? serializeElementMarkdown(value, { tableDetail }) : null;
             const bytes = Buffer.byteLength(fragment ?? JSON.stringify(value));
             const citation = compactCitations ? citationRef(value.citation) : value.citation;
+            const citationBytes = Buffer.byteLength(JSON.stringify(citation));
+            const totalFragmentBytes = Math.ceil(bytes * 1.15) + citationBytes + 256;
             return {
                 value: { element: value, citation, fragment },
-                bytes: Math.ceil(bytes * 1.15) + Buffer.byteLength(JSON.stringify(citation)) + 256,
+                bytes: totalFragmentBytes,
                 tokens: estimatedTokensForBytes(bytes),
                 counts: {
                     textBlocks: value.type === 'block' ? 1 : 0,
@@ -855,8 +888,13 @@ export class DocumentManager {
         const renderKey = fingerprint({ page: args.page, bbox, format, maxDimension });
         const id = `render:${args.page}:${renderKey.slice(0, 24)}`;
         let asset = state.derivedAssets.get(id);
+        if (!asset && this.config.cache.mode === 'persistent') {
+            asset = await this.cache.loadDerivedAsset(state.model.documentId, state.model.extractionFingerprint, id);
+            if (asset) state.derivedAssets.set(id, asset);
+        }
         if (!asset) {
-            const rendered = await runRenderSubprocess(state.pdfBytes, this.config, { page: args.page, bbox, format, maxDimension });
+            const pdfBytes = state.pdfPath ? null : await this.getPdfBytes(state);
+            const rendered = await runRenderSubprocess(pdfBytes, this.config, { page: args.page, bbox, format, maxDimension, pdfPath: state.pdfPath });
             asset = {
                 id,
                 kind: 'page-render',
@@ -883,7 +921,7 @@ export class DocumentManager {
             state.derivedAssets.set(id, asset);
             if (this.config.cache.mode === 'persistent') await this.cache.saveDerivedAsset(asset);
         }
-        return { ...asset, completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true } };
+        return { ...asset, budget: structuredClone(asset.budget), completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true } };
         });
     }
 
@@ -942,7 +980,8 @@ export class DocumentManager {
             }
             if ((!asset || !asset.data) && this.config.cache.mode === 'persistent') asset = await this.cache.loadDerivedAsset(documentId, generation, id) || asset;
             if (asset?.deferredRender && !asset.data) {
-                const rendered = await runRenderSubprocess(state.pdfBytes, this.config, asset.deferredRender);
+                const pdfBytes = state.pdfPath ? null : await this.getPdfBytes(state);
+                const rendered = await runRenderSubprocess(pdfBytes, this.config, { ...asset.deferredRender, pdfPath: state.pdfPath });
                 asset = {
                     ...asset,
                     data: rendered.data,
@@ -1001,6 +1040,7 @@ export class DocumentManager {
         timingMark('lease_release');
         this.states.delete(key);
         this.closedStates.add(key);
+        if (this.closedStates.size > 1024) this.closedStates.delete(this.closedStates.values().next().value);
         if (this.currentGeneration.get(state.model.documentId) === state.model.extractionFingerprint) this.currentGeneration.delete(state.model.documentId);
         let deletion = { deleted: false, verified: true };
         if (args.deleteCache) deletion = await this.cache.deleteGeneration(state.model.documentId, state.model.extractionFingerprint, { ignoreMissing: true, reason: 'deleted' });
@@ -1020,6 +1060,7 @@ export class DocumentManager {
         }
         this.states.clear();
         this.currentGeneration.clear();
+        await closeRenderWorkerPool();
         await this.cache.close();
     }
 }

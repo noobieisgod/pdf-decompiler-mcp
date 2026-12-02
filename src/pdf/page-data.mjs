@@ -1,3 +1,7 @@
+import { multiplyTransform, normalizeBBox, textItemBBox } from '../model/geometry.mjs';
+
+const targetViewportCache = new WeakMap();
+
 export async function getDocMetadata(pdfjsDoc) {
     try {
         const { info, metadata } = await pdfjsDoc.getMetadata();
@@ -144,7 +148,7 @@ export async function loadPageData(pdfjsDoc, pageNum) {
         textContent = await pdfjsPage.getTextContent();
     }
     const { mcidMap, rawItems } = buildMcidMapAndRawItems(textContent?.items ?? [], viewport);
-    const resolveDestination = async rawDestination => normalizeDestination(pdfjsDoc, rawDestination);
+    const resolveDestination = async rawDestination => normalizeDestination(pdfjsDoc, rawDestination, pageNum);
     return { pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination };
 }
 
@@ -154,7 +158,21 @@ function safeDestinationName(value) {
     return normalized || null;
 }
 
-async function explicitDestination(pdfjsDoc, value, kind, name = null) {
+async function getCachedTargetViewport(pdfjsDoc, page, activePageNum) {
+    let docCache = targetViewportCache.get(pdfjsDoc);
+    if (!docCache) {
+        docCache = new Map();
+        targetViewportCache.set(pdfjsDoc, docCache);
+    }
+    if (docCache.has(page)) return docCache.get(page);
+    const targetPage = await pdfjsDoc.getPage(page);
+    const entry = { viewport: targetPage.getViewport({ scale: 1 }), viewTop: targetPage.view?.[3] ?? 0 };
+    if (page !== activePageNum) targetPage.cleanup();
+    docCache.set(page, entry);
+    return entry;
+}
+
+async function explicitDestination(pdfjsDoc, value, kind, name = null, activePageNum = null) {
     if (!Array.isArray(value) || value.length < 2) return { kind: 'unresolved', name, page: null, x: null, y: null, zoom: null };
     let page = null;
     try {
@@ -167,17 +185,15 @@ async function explicitDestination(pdfjsDoc, value, kind, name = null) {
     let y = null;
     let zoom = null;
     try {
-        const targetPage = await pdfjsDoc.getPage(page);
-        const targetViewport = targetPage.getViewport({ scale: 1 });
+        const { viewport: targetViewport, viewTop } = await getCachedTargetViewport(pdfjsDoc, page, activePageNum);
         const rawX = ['XYZ', 'FitV', 'FitBV', 'FitR'].includes(mode) && Number.isFinite(value[2]) ? Number(value[2]) : null;
         const rawY = ['XYZ', 'FitH', 'FitBH'].includes(mode) && Number.isFinite(value[3]) ? Number(value[3]) : null;
         if (rawX !== null || rawY !== null) {
-            const point = targetViewport.convertToViewportPoint(rawX ?? 0, rawY ?? targetPage.view?.[3] ?? 0);
+            const point = targetViewport.convertToViewportPoint(rawX ?? 0, rawY ?? viewTop);
             if (rawX !== null) x = Math.round(point[0] * 1000) / 1000;
             if (rawY !== null) y = Math.round(point[1] * 1000) / 1000;
         }
         zoom = mode === 'XYZ' && Number.isFinite(value[4]) ? Number(value[4]) : null;
-        targetPage.cleanup();
     } catch {
         x = null;
         y = null;
@@ -186,16 +202,15 @@ async function explicitDestination(pdfjsDoc, value, kind, name = null) {
     return { kind, name, page, x, y, zoom };
 }
 
-export async function normalizeDestination(pdfjsDoc, rawDestination) {
+export async function normalizeDestination(pdfjsDoc, rawDestination, activePageNum = null) {
     if (typeof rawDestination === 'string') {
         const name = safeDestinationName(rawDestination);
         if (!name) return { kind: 'unresolved', name: null, page: null, x: null, y: null, zoom: null };
         try {
-            return explicitDestination(pdfjsDoc, await pdfjsDoc.getDestination(rawDestination), 'named', name);
+            return explicitDestination(pdfjsDoc, await pdfjsDoc.getDestination(rawDestination), 'named', name, activePageNum);
         } catch {
             return { kind: 'unresolved', name, page: null, x: null, y: null, zoom: null };
         }
     }
-    return explicitDestination(pdfjsDoc, rawDestination, 'explicit', null);
+    return explicitDestination(pdfjsDoc, rawDestination, 'explicit', null, activePageNum);
 }
-import { multiplyTransform, normalizeBBox, pdfRectToBBox, textItemBBox } from '../model/geometry.mjs';

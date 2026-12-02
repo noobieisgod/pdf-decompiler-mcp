@@ -2,7 +2,13 @@ import os from 'node:os';
 import path from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
 
-const parseBoolean = value => value === '1' || value === 'true';
+const parseBoolean = value => ['1', 'true', 'yes'].includes(String(value || '').trim().toLowerCase());
+
+function parseRootList(jsonValue, delimiterValue, jsonName) {
+    if (jsonValue) return parseJsonArray(jsonValue, jsonName);
+    if (!delimiterValue) return [];
+    return delimiterValue.split(path.delimiter).map(item => item.trim()).filter(Boolean);
+}
 
 function parseJsonArray(value, name) {
     if (!value) return [];
@@ -67,8 +73,8 @@ export function loadConfig(overrides = {}) {
         rapidocrPython: rapidocrPython ? rapidocrPython.trim() : null,
         ocrThreads,
         ocrLanguages,
-        allowRoots: overrides.allowRoots ?? parseJsonArray(env.PDF_DECOMPILER_ALLOW_ROOTS_JSON, 'PDF_DECOMPILER_ALLOW_ROOTS_JSON'),
-        denyRoots: overrides.denyRoots ?? parseJsonArray(env.PDF_DECOMPILER_DENY_ROOTS_JSON, 'PDF_DECOMPILER_DENY_ROOTS_JSON'),
+        allowRoots: overrides.allowRoots ?? parseRootList(env.PDF_DECOMPILER_ALLOW_ROOTS_JSON, env.PDF_DECOMPILER_ALLOW_ROOTS, 'PDF_DECOMPILER_ALLOW_ROOTS_JSON'),
+        denyRoots: overrides.denyRoots ?? parseRootList(env.PDF_DECOMPILER_DENY_ROOTS_JSON, env.PDF_DECOMPILER_DENY_ROOTS, 'PDF_DECOMPILER_DENY_ROOTS_JSON'),
         unrestrictedLocalAccess: overrides.unrestrictedLocalAccess ?? parseBoolean(env.PDF_DECOMPILER_UNRESTRICTED_LOCAL_ACCESS),
         allowUnc: overrides.allowUnc ?? parseBoolean(env.PDF_DECOMPILER_ALLOW_UNC),
         maxDocumentBytes: number(overrides.maxDocumentBytes ?? env.PDF_DECOMPILER_MAX_DOCUMENT_BYTES ?? 250 * 1024 * 1024, 'maxDocumentBytes'),

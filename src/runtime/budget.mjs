@@ -23,7 +23,12 @@ export const HARD_BUDGET = Object.freeze({
 });
 
 export function resolveBudget(requested = {}) {
-    return Object.fromEntries(Object.keys(DEFAULT_BUDGET).map(key => [key, Math.max(0, Math.min(Number(requested[key] ?? DEFAULT_BUDGET[key]), HARD_BUDGET[key]))]));
+    const safe = requested && typeof requested === 'object' ? requested : {};
+    return Object.fromEntries(Object.keys(DEFAULT_BUDGET).map(key => {
+        const parsed = Number(safe[key] ?? DEFAULT_BUDGET[key]);
+        const value = Number.isFinite(parsed) ? parsed : DEFAULT_BUDGET[key];
+        return [key, Math.max(0, Math.min(value, HARD_BUDGET[key]))];
+    }));
 }
 
 export function estimatedTextTokens(value) {
@@ -45,7 +50,8 @@ export function applyResultBudget(items, budget, start = 0, { pageKey = item => 
         const encoded = JSON.stringify(item);
         const bytes = Buffer.byteLength(encoded);
         const tokens = estimatedTokensForBytes(bytes);
-        const nextPages = new Set(counts.pages).add(pageKey(item));
+        const page = pageKey(item);
+        const nextPageCount = counts.pages.size + (counts.pages.has(page) ? 0 : 1);
         const next = {
             textBlocks: counts.textBlocks + (item.type === 'block' ? 1 : 0),
             tables: counts.tables + (item.type === 'table' ? 1 : 0),
@@ -53,7 +59,7 @@ export function applyResultBudget(items, budget, start = 0, { pageKey = item => 
         };
         const reason = responseBytes + bytes > budget.responseBytes ? 'response_bytes'
             : estimatedTokens + tokens > budget.estimatedTokens ? 'estimated_tokens'
-                : nextPages.size > budget.pages ? 'pages'
+                : nextPageCount > budget.pages ? 'pages'
                     : next.textBlocks > budget.textBlocks ? 'text_blocks'
                         : next.tables > budget.tables ? 'tables'
                             : next.figures > budget.figures ? 'figures' : null;
@@ -76,7 +82,7 @@ export function applyResultBudget(items, budget, start = 0, { pageKey = item => 
         selected.push(item);
         responseBytes += bytes;
         estimatedTokens += tokens;
-        counts.pages = nextPages;
+        counts.pages.add(page);
         counts.textBlocks = next.textBlocks;
         counts.tables = next.tables;
         counts.figures = next.figures;

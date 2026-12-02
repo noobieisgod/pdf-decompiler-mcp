@@ -21,11 +21,15 @@ function inside(root, candidate) {
 }
 
 async function canonicalRoot(root) {
-    return fs.realpath(path.resolve(root));
+    try {
+        return await fs.realpath(path.resolve(root));
+    } catch {
+        return null;
+    }
 }
 
 export async function resolveLocalPdf(source, config) {
-    if (source.includes('\0')) throw new PdfDecompilerError('path_denied', 'The local path is invalid.');
+    if (typeof source !== 'string' || !source || source.includes('\0')) throw new PdfDecompilerError('path_denied', 'The local path is invalid.');
     if (process.platform === 'win32' && WINDOWS_DEVICE.test(source)) {
         throw new PdfDecompilerError('path_denied', 'Device and special paths are not allowed.');
     }
@@ -45,10 +49,10 @@ export async function resolveLocalPdf(source, config) {
     }
     const stat = await fs.stat(resolved);
     if (!stat.isFile()) throw new PdfDecompilerError('path_denied', 'The source must be a regular file.');
-    const denyRoots = await Promise.all(config.denyRoots.map(canonicalRoot));
+    const denyRoots = (await Promise.all(config.denyRoots.map(canonicalRoot))).filter(Boolean);
     if (denyRoots.some(root => inside(root, resolved))) throw new PdfDecompilerError('path_denied', 'The local path is denied by policy.');
     if (!config.unrestrictedLocalAccess) {
-        const allowRoots = await Promise.all(config.allowRoots.map(canonicalRoot));
+        const allowRoots = (await Promise.all(config.allowRoots.map(canonicalRoot))).filter(Boolean);
         if (!allowRoots.some(root => inside(root, resolved))) {
             throw new PdfDecompilerError('path_denied', 'The local path is outside configured allow roots.');
         }
@@ -72,9 +76,16 @@ for (const [network, prefix] of [
 }
 
 function ipDenied(ip) {
-    const value = ip.toLowerCase();
+    const value = String(ip || '').toLowerCase().split('%')[0];
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value);
     if (mapped) return blockedAddresses.check(mapped[1], 'ipv4');
+    const hexMapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(value);
+    if (hexMapped) {
+        const hi = parseInt(hexMapped[1], 16);
+        const lo = parseInt(hexMapped[2], 16);
+        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return blockedAddresses.check(ipv4, 'ipv4');
+    }
     return net.isIPv4(value) ? blockedAddresses.check(value, 'ipv4') : blockedAddresses.check(value, 'ipv6');
 }
 
@@ -110,9 +121,12 @@ export async function fetchRemotePdf(source, config, options = {}) {
     let url;
     try { url = new URL(source); } catch { throw new PdfDecompilerError('invalid_source', 'The source must be a local path or HTTPS URL.'); }
     const timeoutMs = options.timeoutMs ?? 30_000;
+    const deadline = Date.now() + timeoutMs;
     for (let redirects = 0; redirects <= 5; redirects += 1) {
+        const remainingMs = Math.max(1, deadline - Date.now());
+        if (Date.now() >= deadline) throw new PdfDecompilerError('fetch_timeout', 'The HTTPS source exceeded the download deadline.');
         const records = await validateRemoteUrl(url, options.lookup);
-        const response = await (options.request || requestPinned)(url, records, timeoutMs);
+        const response = await (options.request || requestPinned)(url, records, remainingMs);
         if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
             response.resume();
             const location = response.headers.location;
@@ -125,10 +139,17 @@ export async function fetchRemotePdf(source, config, options = {}) {
             throw new PdfDecompilerError('fetch_failed', `The HTTPS source returned status ${response.statusCode}.`);
         }
         const contentLength = Number(response.headers['content-length'] || 0);
-        if (contentLength > config.maxDocumentBytes) throw new PdfDecompilerError('document_too_large', 'The PDF exceeds the configured size limit.');
+        if (contentLength > config.maxDocumentBytes) {
+            response.destroy?.();
+            throw new PdfDecompilerError('document_too_large', 'The PDF exceeds the configured size limit.');
+        }
         const chunks = [];
         let total = 0;
         for await (const chunk of response) {
+            if (Date.now() >= deadline) {
+                response.destroy?.();
+                throw new PdfDecompilerError('fetch_timeout', 'The HTTPS source exceeded the download deadline.');
+            }
             total += chunk.length;
             if (total > config.maxDocumentBytes) {
                 response.destroy();
@@ -147,7 +168,7 @@ function hasXrefHeader(head) {
 
 export function validatePdfBytes(bytes, config) {
     if (bytes.length > config.maxDocumentBytes) throw new PdfDecompilerError('document_too_large', 'The PDF exceeds the configured size limit.');
-    if (bytes.length < 5 || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    if (bytes.length < 5 || bytes.subarray(0, Math.min(bytes.length, 1024)).indexOf('%PDF-') < 0) {
         const parser = parserErrorPayload('PDF_INVALID_SIGNATURE');
         throw new PdfDecompilerError(parser.code, parser.message, { parser });
     }

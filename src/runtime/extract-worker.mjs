@@ -1,7 +1,5 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { detectTesseract } from '../extract/ocr.mjs';
-import { detectRapidOcr } from '../extract/ocr-rapidocr.mjs';
 import { classifyParserFailure, parserErrorPayload } from './parser-errors.mjs';
 import { readPdfFromStdin } from './worker-input.mjs';
 
@@ -21,7 +19,10 @@ async function finalize(payload, exitCode) {
 async function fail(error) {
     const diagnosticId = randomUUID();
     if (process.env.PDF_DECOMPILER_DEBUG === '1') console.error(`[pdf-parser:${diagnosticId}]`, error?.stack || error);
-    await finalize({ ok: false, error: parserErrorPayload(classifyParserFailure(error), diagnosticId) }, 1).catch(() => {
+    const payload = error?.code === 'ocr_unavailable'
+        ? { code: 'ocr_unavailable', message: error.message, diagnosticId }
+        : parserErrorPayload(classifyParserFailure(error), diagnosticId);
+    await finalize({ ok: false, error: payload }, 1).catch(() => {
         process.exitCode = 1;
     });
 }
@@ -34,11 +35,19 @@ async function main() {
     const ocrEngine = options.ocrEngine || 'tesseract';
     if (options.ocrPolicy === 'required') {
         if (ocrEngine === 'rapidocr') {
+            const { detectRapidOcr } = await import('../extract/ocr-rapidocr.mjs');
             if (!detectRapidOcr(options.rapidocrPython)) {
-                throw new Error('RapidOCR offline runtime is required by the OCR policy but is not available');
+                const err = new Error('RapidOCR offline runtime is required by the OCR policy but is not available');
+                err.code = 'ocr_unavailable';
+                throw err;
             }
-        } else if (!detectTesseract()) {
-            throw new Error('Tesseract is required by the OCR policy but is not available on PATH');
+        } else {
+            const { detectTesseract } = await import('../extract/ocr.mjs');
+            if (!detectTesseract()) {
+                const err = new Error('Tesseract is required by the OCR policy but is not available on PATH');
+                err.code = 'ocr_unavailable';
+                throw err;
+            }
         }
     }
     const bytes = readPdfFromStdin(options.inputBytes);

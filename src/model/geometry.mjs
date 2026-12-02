@@ -16,15 +16,21 @@ function round(value) {
 }
 
 export function bboxFromPoints(points) {
-    if (!points?.length || points.some(point => !Number.isFinite(point?.[0]) || !Number.isFinite(point?.[1]))) return null;
-    const xs = points.map(point => point[0]);
-    const ys = points.map(point => point[1]);
-    return {
-        x: Math.min(...xs),
-        y: Math.min(...ys),
-        width: Math.max(...xs) - Math.min(...xs),
-        height: Math.max(...ys) - Math.min(...ys),
-    };
+    if (!points?.length) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const point of points) {
+        const x = point?.[0];
+        const y = point?.[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+    }
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 export function transformPoint(matrix, x, y) {
@@ -63,14 +69,24 @@ export function normalizeBBox(value, pageWidth = null, pageHeight = null) {
 }
 
 export function unionBBoxes(values, pageWidth = null, pageHeight = null) {
-    const boxes = values.map(value => normalizeBBox(value, pageWidth, pageHeight)).filter(Boolean);
-    if (!boxes.length) return null;
-    return normalizeBBox({
-        x: Math.min(...boxes.map(box => box.x)),
-        y: Math.min(...boxes.map(box => box.y)),
-        width: Math.max(...boxes.map(box => box.x + box.width)) - Math.min(...boxes.map(box => box.x)),
-        height: Math.max(...boxes.map(box => box.y + box.height)) - Math.min(...boxes.map(box => box.y)),
-    }, pageWidth, pageHeight);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let count = 0;
+    for (const value of values) {
+        const box = normalizeBBox(value, pageWidth, pageHeight);
+        if (!box) continue;
+        count += 1;
+        if (box.x < minX) minX = box.x;
+        if (box.y < minY) minY = box.y;
+        const right = box.x + box.width;
+        const bottom = box.y + box.height;
+        if (right > maxX) maxX = right;
+        if (bottom > maxY) maxY = bottom;
+    }
+    if (!count) return null;
+    return normalizeBBox({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, pageWidth, pageHeight);
 }
 
 export function textItemBBox(item, viewport) {

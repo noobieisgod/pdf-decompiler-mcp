@@ -24,7 +24,7 @@ function canonicalAssetFilename(asset) {
 async function atomicJson(target, value, mode = 0o600) {
     await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
-    const json = `${JSON.stringify(value, null, 2)}\n`;
+    const json = `${JSON.stringify(value)}\n`;
     await fs.writeFile(temp, json, { mode });
     await fs.rename(temp, target);
     return json;
@@ -68,9 +68,13 @@ export class CacheManager {
             await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
             await fs.chmod(this.root, 0o700).catch(() => {});
             if (process.platform === 'win32') {
-                await restrictWindowsDirectory(this.root).catch(error => {
-                    if (!this.config.cache.allowSharedRoot) throw new PdfDecompilerError('unsafe_cache_permissions', 'The persistent cache ACL could not be restricted to its owner.', { cause: error.code });
-                });
+                const aclMarker = path.join(this.root, `.acl-owner-${this.ownerId}`);
+                if (!(await exists(aclMarker))) {
+                    await restrictWindowsDirectory(this.root).catch(error => {
+                        if (!this.config.cache.allowSharedRoot) throw new PdfDecompilerError('unsafe_cache_permissions', 'The persistent cache ACL could not be restricted to its owner.', { cause: error.code });
+                    });
+                    await fs.writeFile(aclMarker, `${Date.now()}\n`, { mode: 0o600 }).catch(() => {});
+                }
             }
             const stat = await fs.stat(this.root);
             if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0 && !this.config.cache.allowSharedRoot) {
@@ -83,7 +87,9 @@ export class CacheManager {
             await this.cleanupAbandoned(activeRoot);
             this.root = path.join(activeRoot, this.processId);
             await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
-            if (process.platform === 'win32') await restrictWindowsDirectory(this.root);
+            if (process.platform === 'win32' && this.mode === 'ephemeral') {
+                await restrictWindowsDirectory(this.root).catch(() => {});
+            }
             await atomicJson(path.join(this.root, 'owner.json'), { ownerId: this.ownerId, pid: process.pid, createdAt: Date.now(), mode: this.mode });
             this.permissionStatus = 'owner-restricted-temporary';
         }
@@ -141,8 +147,17 @@ export class CacheManager {
         return path.join(this.root, 'documents', documentId, generation);
     }
 
+    sourcePdfPath(documentId, generation) {
+        return path.join(this.generationPath(documentId, generation), 'source.pdf');
+    }
+
     derivedPath(documentId, generation, id) {
         return path.join(this.root, 'derived', documentId, generation, `${sha256(id)}.json`);
+    }
+
+    derivedBinaryPath(documentId, generation, id, mimeType) {
+        const ext = mimeType === 'image/jpeg' ? 'jpg' : 'png';
+        return path.join(this.root, 'derived', documentId, generation, `${sha256(id)}.${ext}`);
     }
 
     markdownPaths(documentId, generation, serializerFingerprint) {
@@ -166,7 +181,7 @@ export class CacheManager {
 
     async generationExists(documentId, generation) {
         const manifest = await fs.readFile(path.join(this.generationPath(documentId, generation), 'manifest.json'), 'utf8').then(JSON.parse, () => null);
-        return manifest?.version === 4 && manifest?.canonicalFormatVersion === 4;
+        return manifest?.version === CANONICAL_FORMAT_VERSION && manifest?.canonicalFormatVersion === CANONICAL_FORMAT_VERSION;
     }
 
     lockPath(documentId, generation) {
@@ -186,7 +201,7 @@ export class CacheManager {
             } catch (error) {
                 if (error.code !== 'EEXIST') throw error;
                 const stale = await fs.readFile(lock, 'utf8').then(JSON.parse, () => null);
-                if (stale && Date.now() - stale.createdAt > 60_000 && !processAlive(stale.pid)) {
+                if (stale && (!processAlive(stale.pid) || Date.now() - stale.createdAt > 60_000)) {
                     await fs.rm(lock, { force: true });
                     continue;
                 }
@@ -197,11 +212,20 @@ export class CacheManager {
         try { return await callback(); } finally { await fs.rm(lock, { force: true }); }
     }
 
+    scheduleEvict() {
+        if (this.mode !== 'persistent' || this._evictTimer) return;
+        this._evictTimer = setTimeout(() => {
+            this._evictTimer = null;
+            void this.evict().catch(() => {});
+        }, 250);
+        this._evictTimer.unref?.();
+    }
+
     async saveGeneration(model, pdfBytes, bm25 = null, semantic = null) {
         const destination = this.generationPath(model.documentId, model.extractionFingerprint);
-        return this.withLock(model.documentId, model.extractionFingerprint, async () => {
+        const saved = await this.withLock(model.documentId, model.extractionFingerprint, async () => {
             const existingManifest = await fs.readFile(path.join(destination, 'manifest.json'), 'utf8').then(JSON.parse, () => null);
-            if (existingManifest?.version === 4 && existingManifest?.canonicalFormatVersion === model.canonicalFormatVersion) return destination;
+            if (existingManifest?.version === CANONICAL_FORMAT_VERSION && existingManifest?.canonicalFormatVersion === model.canonicalFormatVersion) return destination;
             if (existingManifest) await fs.rm(destination, { recursive: true, force: true });
             const staging = `${destination}.staging-${process.pid}-${randomUUID()}`;
             await fs.mkdir(path.join(staging, 'assets'), { recursive: true, mode: 0o700 });
@@ -222,7 +246,7 @@ export class CacheManager {
             if (bm25) await atomicJson(path.join(staging, 'bm25.json'), bm25);
             if (semantic) await atomicJson(path.join(staging, 'semantic.json'), semantic);
             const manifest = {
-                version: 4,
+                version: CANONICAL_FORMAT_VERSION,
                 canonicalFormatVersion: model.canonicalFormatVersion,
                 extractionRevision: model.extractionRevision,
                 documentId: model.documentId,
@@ -231,7 +255,7 @@ export class CacheManager {
                 lastAccessedAt: Date.now(),
                 pdfSha256: model.pdfSha256,
                 files: {
-                    'source.pdf': sha256(pdfBytes),
+                    'source.pdf': model.pdfSha256 || sha256(pdfBytes),
                     'canonical.json': canonicalHash,
                     ...assetHashes,
                 },
@@ -242,6 +266,8 @@ export class CacheManager {
             await fs.rm(this.tombstonePath(model.documentId, model.extractionFingerprint), { force: true });
             return destination;
         });
+        this.scheduleEvict();
+        return saved;
     }
 
     tombstonePath(documentId, generation) {
@@ -251,7 +277,7 @@ export class CacheManager {
     async loadGeneration(documentId, generation, { loadBm25 = true, sourceBytes = null } = {}) {
         const root = this.generationPath(documentId, generation);
         const manifest = await fs.readFile(path.join(root, 'manifest.json'), 'utf8').then(JSON.parse, () => null);
-        if (!manifest || manifest.version !== 4 || manifest.canonicalFormatVersion !== 4
+        if (!manifest || manifest.version !== CANONICAL_FORMAT_VERSION || manifest.canonicalFormatVersion !== CANONICAL_FORMAT_VERSION
             || manifest.documentId !== documentId || manifest.extractionFingerprint !== generation) return null;
         const corrupt = async () => {
             await this.deleteGeneration(documentId, generation, { ignoreMissing: true, reason: 'corrupt' }).catch(error => {
@@ -312,6 +338,15 @@ export class CacheManager {
         });
     }
 
+    async hasDerivedMarkdown(documentId, generation, serializerFingerprint) {
+        const targets = this.markdownPaths(documentId, generation, serializerFingerprint);
+        const manifest = await fs.readFile(targets.manifest, 'utf8').then(JSON.parse, () => null);
+        if (!manifest || manifest.version !== 1 || manifest.documentId !== documentId
+            || manifest.extractionFingerprint !== generation || manifest.serializerFingerprint !== serializerFingerprint) return false;
+        const stat = await fs.stat(targets.content).catch(() => null);
+        return Boolean(stat && stat.size === manifest.bytes);
+    }
+
     async loadDerivedMarkdown(documentId, generation, serializerFingerprint) {
         const targets = this.markdownPaths(documentId, generation, serializerFingerprint);
         const manifest = await fs.readFile(targets.manifest, 'utf8').then(JSON.parse, () => null);
@@ -351,13 +386,30 @@ export class CacheManager {
             throw new PdfDecompilerError('cache_generation_missing', 'The extraction generation is unavailable.');
         }
         const target = this.derivedPath(asset.documentId, asset.extractionFingerprint, asset.id);
-        if (!(await exists(target))) await atomicJson(target, asset);
+        if (!(await exists(target))) {
+            const binaryPath = this.derivedBinaryPath(asset.documentId, asset.extractionFingerprint, asset.id, asset.mimeType);
+            await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+            if (asset.data) {
+                const tempBin = `${binaryPath}.${process.pid}.${randomUUID()}.tmp`;
+                await fs.writeFile(tempBin, Buffer.from(asset.data, 'base64'), { mode: 0o600 });
+                await fs.rename(tempBin, binaryPath);
+            }
+            const { data: _data, ...meta } = asset;
+            await atomicJson(target, { ...meta, binaryFile: path.basename(binaryPath) });
+        }
         return target;
     }
 
     async loadDerivedAsset(documentId, generation, id) {
-        const asset = await fs.readFile(this.derivedPath(documentId, generation, id), 'utf8').then(JSON.parse, () => null);
+        const target = this.derivedPath(documentId, generation, id);
+        const asset = await fs.readFile(target, 'utf8').then(JSON.parse, () => null);
         if (!asset || asset.documentId !== documentId || asset.extractionFingerprint !== generation || asset.id !== id) return null;
+        if (asset.binaryFile) {
+            const binBytes = await fs.readFile(path.join(path.dirname(target), asset.binaryFile)).catch(() => null);
+            if (!binBytes || sha256(binBytes) !== asset.sha256) return null;
+            const { binaryFile: _bf, ...rest } = asset;
+            return { ...rest, data: binBytes.toString('base64') };
+        }
         if (!asset.data || sha256(Buffer.from(asset.data, 'base64')) !== asset.sha256) return null;
         return asset;
     }
@@ -467,6 +519,10 @@ export class CacheManager {
     }
 
     async close() {
+        if (this._evictTimer) {
+            clearTimeout(this._evictTimer);
+            this._evictTimer = null;
+        }
         for (const leaseId of [...this.leases.keys()]) await this.releaseLease(leaseId);
         if (this.mode !== 'persistent') await fs.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }

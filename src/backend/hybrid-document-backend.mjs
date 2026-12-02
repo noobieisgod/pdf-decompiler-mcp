@@ -3,10 +3,12 @@ import { getMupdfDocMetadata, getMupdfDocOutline, inspectMupdfPageTextEncoding, 
 import { openMupdfDocument, renderMupdfPageToCanvas } from './mupdf-runtime.mjs';
 
 export async function openHybridDocumentBackend(pdfBytes) {
-    const [pdfjsBackend, mupdfDoc] = await Promise.all([
-        openPdfjsDocumentBackend(pdfBytes),
-        Promise.resolve(openMupdfDocument(pdfBytes)),
-    ]);
+    const pdfjsBackend = await openPdfjsDocumentBackend(pdfBytes);
+    let mupdfDoc = null;
+    const getMupdfDoc = () => {
+        if (!mupdfDoc) mupdfDoc = openMupdfDocument(pdfBytes);
+        return mupdfDoc;
+    };
     return {
         name: 'hybrid',
         capabilities: {
@@ -16,29 +18,35 @@ export async function openHybridDocumentBackend(pdfBytes) {
             pageRasterBackend: 'mupdf',
         },
         getTotalPages() {
-            return mupdfDoc.countPages();
+            return pdfjsBackend.getTotalPages();
         },
         async getMetadata() {
-            return getMupdfDocMetadata(mupdfDoc) ?? pdfjsBackend.getMetadata();
+            const [pdfjsMeta, mupdfMeta] = await Promise.all([
+                pdfjsBackend.getMetadata(),
+                Promise.resolve(mupdfDoc ? getMupdfDocMetadata(mupdfDoc) : null),
+            ]);
+            if (pdfjsMeta && mupdfMeta) return { ...pdfjsMeta, ...mupdfMeta };
+            return mupdfMeta ?? pdfjsMeta;
         },
         async getOutline() {
-            return getMupdfDocOutline(mupdfDoc) ?? pdfjsBackend.getOutline();
+            return (await pdfjsBackend.getOutline()) ?? (mupdfDoc ? getMupdfDocOutline(mupdfDoc) : null);
         },
         async loadPageData(pageNum) {
             const pageData = await pdfjsBackend.loadPageData(pageNum);
             let rasterPromise = null;
             return {
                 ...pageData,
-                textEncoding: inspectMupdfPageTextEncoding(mupdfDoc, pageNum),
-                readTableEvidence: selectBands => readMupdfTableEvidence(mupdfDoc, pageNum, pageData.viewport, selectBands),
-                withPageVectors: handler => withMupdfPageVectors(mupdfDoc, pageNum, pageData.viewport, handler),
+                textEncoding: inspectMupdfPageTextEncoding(getMupdfDoc(), pageNum),
+                readTableEvidence: selectBands => readMupdfTableEvidence(getMupdfDoc(), pageNum, pageData.viewport, selectBands),
+                withPageVectors: handler => withMupdfPageVectors(getMupdfDoc(), pageNum, pageData.viewport, handler),
                 renderPageCanvas: async (scale = 1, clip = null) => {
+                    const doc = getMupdfDoc();
                     if (scale !== 1 || clip) {
                         const { width, height } = pageData.viewport;
-                        return renderMupdfPageToCanvas(mupdfDoc, pageNum, { width: width * scale, height: height * scale }, clip);
+                        return renderMupdfPageToCanvas(doc, pageNum, { width: width * scale, height: height * scale }, clip);
                     }
                     if (!rasterPromise) {
-                        rasterPromise = Promise.resolve(renderMupdfPageToCanvas(mupdfDoc, pageNum, pageData.viewport));
+                        rasterPromise = Promise.resolve(renderMupdfPageToCanvas(doc, pageNum, pageData.viewport));
                     }
                     return rasterPromise;
                 },
@@ -47,7 +55,8 @@ export async function openHybridDocumentBackend(pdfBytes) {
         },
         async destroy() {
             await pdfjsBackend.destroy();
-            mupdfDoc.destroy?.();
+            mupdfDoc?.destroy?.();
+            mupdfDoc = null;
         },
     };
 }

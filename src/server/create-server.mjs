@@ -49,11 +49,35 @@ function envelope(operation, args, data) {
     };
 }
 
+function encodeCompactSummary(summary, maxBytes = 2048) {
+    let encoded = JSON.stringify(summary);
+    if (Buffer.byteLength(encoded) <= maxBytes) return encoded;
+    const trimmed = { ...summary };
+    if (Array.isArray(trimmed.pages) && trimmed.pages.length > 10) {
+        trimmed.pages = [...trimmed.pages.slice(0, 5), '...', ...trimmed.pages.slice(-3)];
+        encoded = JSON.stringify(trimmed);
+        if (Buffer.byteLength(encoded) <= maxBytes) return encoded;
+    }
+    if (Array.isArray(trimmed.resourceUris) && trimmed.resourceUris.length > 3) {
+        trimmed.resourceUris = trimmed.resourceUris.slice(0, 3);
+        trimmed.resourceUriCount = summary.resourceUris.length;
+        encoded = JSON.stringify(trimmed);
+        if (Buffer.byteLength(encoded) <= maxBytes) return encoded;
+    }
+    delete trimmed.instruction;
+    delete trimmed.pages;
+    delete trimmed.resourceUris;
+    encoded = JSON.stringify(trimmed);
+    if (Buffer.byteLength(encoded) <= maxBytes) return encoded;
+    delete trimmed.nextCursor;
+    return JSON.stringify(trimmed);
+}
+
 function compactText(value) {
     const data = value.data || {};
     if (data.error) return JSON.stringify({ operation: value.operation, error: data.error, completion: value.completion });
     if (data.outputFormat === 'markdown') {
-        return JSON.stringify({
+        return encodeCompactSummary({
             schemaVersion: value.schemaVersion,
             operation: value.operation,
             documentId: value.documentId,
@@ -65,7 +89,7 @@ function compactText(value) {
             completion: value.completion,
             nextCursor: value.nextCursor,
             instruction: value.nextCursor ? 'Call pdf_get_pages again with the document reference and nextCursor; selectors may be omitted.' : 'Markdown retrieval is complete.',
-        }).slice(0, 2048);
+        });
     }
     const summary = {
         schemaVersion: value.schemaVersion,
@@ -88,13 +112,13 @@ function compactText(value) {
                 ? 'Call pdf_open again with the returned document reference, sourceId, and nextCursor to continue extraction.'
                 : `Call ${value.operation} again with nextCursor and unchanged arguments.` : undefined,
     };
-    return JSON.stringify(summary).slice(0, 2048);
+    return encodeCompactSummary(summary);
 }
 
 function resultContent(value, asset = null, delivery = 'auto', responseBytes = 1_000_000) {
     const content = [{ type: 'text', text: compactText(value) }];
     if (!asset) return content;
-    if (delivery === 'inline' && asset.data && Buffer.byteLength(asset.data, 'base64') <= responseBytes) {
+    if (delivery === 'inline' && asset.data && Buffer.byteLength(asset.data, 'utf8') <= responseBytes) {
         content.push({ type: 'image', data: asset.data, mimeType: asset.mimeType });
     } else {
         content.push({
@@ -163,7 +187,7 @@ function toolHandler(operation, managerCall, { assetResult = false } = {}) {
                 const data = assetResult ? publicAsset(raw) : raw;
                 const value = envelope(operation, args, data);
                 if (timingSnapshot()) value.diagnostics = { ...(value.diagnostics || {}), ...timingSnapshot() };
-                if (assetResult && delivery === 'inline' && Buffer.byteLength(raw.data || '', 'base64') > requestedBytes) {
+                if (assetResult && delivery === 'inline' && Buffer.byteLength(raw.data || '', 'utf8') > requestedBytes) {
                     if (allowAutoFormatFallback && raw.mimeType !== 'image/jpeg' && formatOverride !== 'jpeg') {
                         formatOverride = 'jpeg';
                         continue;

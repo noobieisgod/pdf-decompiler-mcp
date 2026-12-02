@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
@@ -21,8 +22,10 @@ export function parseArgs(args) {
             while (args[index + 1] && !args[index + 1].startsWith('--')) overrides[key].push(args[++index]);
             if (!overrides[key].length) throw new Error(`${option} requires at least one directory`);
         } else if (option === '--cache-mode') {
+            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--cache-mode requires persistent, ephemeral, or none');
             overrides.cacheMode = args[++index];
         } else if (option === '--cache-directory') {
+            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--cache-directory requires a directory path');
             overrides.cacheDirectory = args[++index];
         } else if (option === '--ocr-languages') {
             if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-languages requires Tesseract language codes');
@@ -129,14 +132,29 @@ function printDoctor(report) {
     console.log(report.ready ? 'READY' : 'NOT READY');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isDirectExecution() {
+    if (!process.argv[1]) return false;
+    try {
+        return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+    } catch {
+        return import.meta.url === pathToFileURL(process.argv[1]).href;
+    }
+}
+
+if (isDirectExecution()) {
     const args = process.argv.slice(2);
-    const command = args[0] === 'doctor' ? runDoctor(parseArgs(args.slice(1))).then(report => {
-        printDoctor(report);
-        if (!report.ready) process.exitCode = 1;
-    }) : main(parseArgs(args));
-    command.catch(error => {
-        console.error(`[pdf-decompiler-mcp] ${error.message}`);
-        process.exitCode = 1;
-    });
+    if (args.includes('--version') || args.includes('-v')) {
+        console.log(`${pkg.name} ${pkg.version}`);
+    } else if (args.includes('--help') || args.includes('-h')) {
+        console.log(`Usage: pdf-decompiler-mcp [doctor] [--allow-root <dir>...] [--deny-root <dir>...] [--cache-mode persistent|ephemeral|none] [--cache-directory <dir>] [--ocr-engine tesseract|rapidocr] [--ocr-languages <codes>] [--ocr-threads 1..4] [--debug] [--version]`);
+    } else {
+        const command = args[0] === 'doctor' ? runDoctor(parseArgs(args.slice(1))).then(report => {
+            printDoctor(report);
+            if (!report.ready) process.exitCode = 1;
+        }) : main(parseArgs(args));
+        command.catch(error => {
+            console.error(`[pdf-decompiler-mcp] ${error.message}`);
+            process.exitCode = 1;
+        });
+    }
 }

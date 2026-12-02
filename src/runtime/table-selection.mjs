@@ -71,39 +71,77 @@ export function selectTable(table, requested, requestedBudget, offset = 0, { tab
     const omissions = [];
     let contextRows = headerRows;
     let nextOffset = offset;
-    let result = sliceElement(table, selection, [], [], tableDetail);
-    let resultUsage;
+    const baseResult = sliceElement(table, selection, [], contextRows, tableDetail);
+    const baseUsage = encodedUsage(baseResult);
+    const cellsByStartRow = new Map();
+    if (tableDetail !== 'compact') {
+        for (const cell of table.cells) {
+            const cellColumnEnd = cell.column + cell.columnSpan - 1;
+            if (cell.column > selection.columnEnd || cellColumnEnd < selection.columnStart) continue;
+            const firstKey = Math.max(cell.row, selection.rowStart);
+            const list = cellsByStartRow.get(firstKey) || [];
+            list.push(cell);
+            cellsByStartRow.set(firstKey, list);
+        }
+    }
+    const rowIncrementalBytes = row => {
+        const sliced = (table.rows[row - 1] || []).slice(selection.columnStart - 1, selection.columnEnd);
+        let bytes = Buffer.byteLength(JSON.stringify(sliced)) + 1;
+        bytes += Buffer.byteLength(sliced.join(' | ')) + 2;
+        if (tableDetail !== 'compact') {
+            for (const cell of cellsByStartRow.get(row) || []) {
+                bytes += Buffer.byteLength(JSON.stringify(cell)) + 128;
+            }
+        }
+        return bytes;
+    };
+    let estimatedBytes = baseUsage.responseBytes;
     while (nextOffset < totalSelectedRows) {
         const row = selection.rowStart + nextOffset;
-        let candidate = sliceElement(table, selection, [...selectedRows, row], contextRows, tableDetail);
-        let usage = encodedUsage(candidate);
-        if (usage.responseBytes > budget.responseBytes || usage.estimatedTokens > budget.estimatedTokens) {
+        const delta = rowIncrementalBytes(row);
+        const projectedBytes = estimatedBytes + delta;
+        const projectedTokens = estimatedTokensForBytes(projectedBytes);
+        if (projectedBytes > budget.responseBytes || projectedTokens > budget.estimatedTokens) {
+            const exactCandidate = sliceElement(table, selection, [...selectedRows, row], contextRows, tableDetail);
+            const exactUsage = encodedUsage(exactCandidate);
+            if (exactUsage.responseBytes <= budget.responseBytes && exactUsage.estimatedTokens <= budget.estimatedTokens) {
+                selectedRows.push(row);
+                nextOffset += 1;
+                estimatedBytes = exactUsage.responseBytes;
+                continue;
+            }
             if (!selectedRows.length && contextRows.length) {
                 const withoutContext = sliceElement(table, selection, [row], [], tableDetail);
                 const withoutContextUsage = encodedUsage(withoutContext);
                 if (withoutContextUsage.responseBytes <= budget.responseBytes && withoutContextUsage.estimatedTokens <= budget.estimatedTokens) {
                     contextRows = [];
                     omissions.push({ id: `${table.id}:header-context`, reason: 'header_context_exceeds_budget' });
-                    candidate = withoutContext;
-                    usage = withoutContextUsage;
-                }
-            }
-            if (usage.responseBytes > budget.responseBytes || usage.estimatedTokens > budget.estimatedTokens) {
-                if (!selectedRows.length) {
-                    omissions.push({ id: `${table.id}:row:${row}`, reason: 'table_row_exceeds_budget' });
+                    selectedRows.push(row);
                     nextOffset += 1;
+                    estimatedBytes = withoutContextUsage.responseBytes;
                     continue;
                 }
-                break;
             }
+            if (!selectedRows.length) {
+                omissions.push({ id: `${table.id}:row:${row}`, reason: 'table_row_exceeds_budget' });
+                nextOffset += 1;
+                continue;
+            }
+            break;
         }
         selectedRows.push(row);
         nextOffset += 1;
-        result = candidate;
-        resultUsage = usage;
+        estimatedBytes = projectedBytes;
     }
     if (!selectedRows.length) contextRows = [];
-    resultUsage ??= encodedUsage(result);
+    let result = sliceElement(table, selection, selectedRows, contextRows, tableDetail);
+    let resultUsage = encodedUsage(result);
+    while (selectedRows.length > 1 && (resultUsage.responseBytes > budget.responseBytes || resultUsage.estimatedTokens > budget.estimatedTokens)) {
+        selectedRows.pop();
+        nextOffset -= 1;
+        result = sliceElement(table, selection, selectedRows, contextRows, tableDetail);
+        resultUsage = encodedUsage(result);
+    }
     return {
         element: result,
         tableSelection: {
@@ -119,7 +157,7 @@ export function selectTable(table, requested, requestedBudget, offset = 0, { tab
         omissions,
         budget: {
             configured: budget,
-            usage: { ...resultUsage, pages: 1, tables: 1, tableRows: selectedRows.length + contextRows.length, tableCells: result.cells.length },
+            usage: { ...resultUsage, pages: 1, tables: selectedRows.length ? 1 : 0, tableRows: selectedRows.length + contextRows.length, tableCells: result.cells.length },
             estimators: { text: 'utf8_bytes_divided_by_4', table: 'exact_serialized_json' },
         },
         nextOffset: nextOffset < totalSelectedRows ? nextOffset : null,

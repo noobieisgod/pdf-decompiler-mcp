@@ -77,7 +77,7 @@ function finalizePageElements(collection) {
 function insertionHint(blocks, bbox, sourceIndex = 0) {
     if (!bbox || !blocks.length) return (blocks.length + 1) * 1000 + sourceIndex;
     const index = blocks.findIndex(block => block.bbox && block.bbox.y > bbox.y);
-    return (index < 0 ? blocks.length : index) * 1000 + 500 + sourceIndex;
+    return index >= 0 ? index * 1000 - 500 + sourceIndex : blocks.length * 1000 + 500 + sourceIndex;
 }
 
 function tableInsertionHint(blocks, bbox, boundary, sourceIndex) {

@@ -115,6 +115,7 @@ export function readMupdfTableEvidence(document, pageNumber, viewport, selectBan
             },
             endLine: flush,
         });
+        flush();
         return { vectors, bands, words };
     } finally {
         structured?.destroy();

@@ -13,15 +13,21 @@ function rgbPixmapToCanvas(pixmap) {
     const stride = pixmap.getStride();
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
-    const rgba = new Uint8ClampedArray(width * height * 4);
-    for (let y = 0; y < height; y += 1) {
-        for (let x = 0; x < width; x += 1) {
-            const src = (y * stride) + (x * channels);
-            const dst = ((y * width) + x) * 4;
-            rgba[dst] = pixels[src] ?? 255;
-            rgba[dst + 1] = pixels[src + 1] ?? rgba[dst];
-            rgba[dst + 2] = pixels[src + 2] ?? rgba[dst];
-            rgba[dst + 3] = alpha ? (pixels[src + channels - 1] ?? 255) : 255;
+    let rgba;
+    if (alpha && channels === 4 && stride === width * 4 && pixels.length >= width * height * 4) {
+        rgba = new Uint8ClampedArray(width * height * 4);
+        rgba.set(pixels.subarray(0, width * height * 4));
+    } else {
+        rgba = new Uint8ClampedArray(width * height * 4);
+        for (let y = 0; y < height; y += 1) {
+            for (let x = 0; x < width; x += 1) {
+                const src = (y * stride) + (x * channels);
+                const dst = ((y * width) + x) * 4;
+                rgba[dst] = pixels[src] ?? 255;
+                rgba[dst + 1] = pixels[src + 1] ?? rgba[dst];
+                rgba[dst + 2] = pixels[src + 2] ?? rgba[dst];
+                rgba[dst + 3] = alpha ? (pixels[src + channels - 1] ?? 255) : 255;
+            }
         }
     }
     ctx.putImageData(new globalThis.ImageData(rgba, width, height), 0, 0);
@@ -40,20 +46,19 @@ export function renderMupdfPageToCanvas(mupdfDoc, pageNum, viewport = null, clip
         const baseHeight = Math.max(1, y1 - y0);
         const viewportWidth = viewport?.width ?? baseWidth;
         const viewportHeight = viewport?.height ?? baseHeight;
-        const scaleX = viewportWidth / baseWidth;
-        const scaleY = viewportHeight / baseHeight;
-        const scale = Number.isFinite(scaleX) && Number.isFinite(scaleY)
-            ? Math.max(0.01, (scaleX + scaleY) / 2)
-            : 1;
-        const matrix = mupdf.Matrix.scale(scale, scale);
+        const scaleX = Number.isFinite(viewportWidth / baseWidth) ? Math.max(0.01, viewportWidth / baseWidth) : 1;
+        const scaleY = Number.isFinite(viewportHeight / baseHeight) ? Math.max(0.01, viewportHeight / baseHeight) : 1;
+        const matrix = mupdf.Matrix.scale(scaleX, scaleY);
         if (clip) {
             const { x, y, width, height } = clip;
-            const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, Math.ceil(width * scale), Math.ceil(height * scale)], false);
+            const outW = Math.max(1, Math.ceil(width * scaleX));
+            const outH = Math.max(1, Math.ceil(height * scaleY));
+            const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, outW, outH], true);
             try {
                 pixmap.clear(255);
                 const device = new mupdf.DrawDevice(mupdf.Matrix.identity, pixmap);
                 try {
-                    page.run(device, [scale, 0, 0, scale, -(x + x0) * scale, -(y + y0) * scale]);
+                    page.run(device, [scaleX, 0, 0, scaleY, -(x + x0) * scaleX, -(y + y0) * scaleY]);
                     device.close();
                 } finally {
                     device.destroy();
@@ -66,7 +71,7 @@ export function renderMupdfPageToCanvas(mupdfDoc, pageNum, viewport = null, clip
         const pixmap = page.toPixmap(
             matrix,
             mupdf.ColorSpace.DeviceRGB,
-            false,
+            true,
             true,
         );
         try {

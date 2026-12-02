@@ -20,7 +20,7 @@ function conservativeElementBytes(element, limit) {
         if (typeof value === 'string') bytes += Buffer.byteLength(value) * 6 + 32;
         else if (Array.isArray(value)) {
             bytes += value.length * 32;
-            stack.push(...value);
+            for (let i = 0; i < value.length; i += 1) stack.push(value[i]);
         } else if (value && typeof value === 'object') {
             const entries = Object.entries(value);
             bytes += entries.length * 128;
@@ -58,6 +58,15 @@ export async function getFullMarkdownExport(model, cache, config, expectedFinger
     const startedAt = Date.now();
     let bytes = 0;
     try {
+        const pendingBuffers = [];
+        let pendingBytes = 0;
+        const flushPending = async () => {
+            if (!pendingBuffers.length) return;
+            const merged = pendingBuffers.length === 1 ? pendingBuffers[0] : Buffer.concat(pendingBuffers, pendingBytes);
+            pendingBuffers.length = 0;
+            pendingBytes = 0;
+            await handle.write(merged);
+        };
         for (const chunk of fullMarkdownChunks(model)) {
             if (Date.now() - startedAt > limits.timeoutMs) throw exportError('MARKDOWN_SERIALIZATION_TIMEOUT', 'The complete Markdown export exceeded its serialization deadline. Use paged Markdown retrieval with cursors.');
             const encoded = Buffer.from(chunk, 'utf8');
@@ -65,8 +74,11 @@ export async function getFullMarkdownExport(model, cache, config, expectedFinger
             bytes += encoded.length;
             if (bytes > Math.min(limits.maxBytes, limits.maxCacheEntryBytes)) throw exportError('MARKDOWN_EXPORT_TOO_LARGE', 'The complete Markdown export exceeds the configured byte limit. Use paged Markdown retrieval with cursors.');
             hash.update(encoded);
-            await handle.write(encoded);
+            pendingBuffers.push(encoded);
+            pendingBytes += encoded.length;
+            if (pendingBytes >= 131_072) await flushPending();
         }
+        await flushPending();
         await handle.sync();
         await handle.close();
         const sha256 = hash.digest('hex');
