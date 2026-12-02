@@ -1,6 +1,11 @@
 # Handoff
 
-**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — Phase 4 Apache-2.0 PDFium WASM migration + zero-Python pure-Node ONNX PP-OCR shipped (`rev 41`); Phase 5 CLI/Skill/v4.0.0 release next)
+**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — **`v4.0.0` RELEASED on GitHub**, Apache-2.0, CLI + Agent Skill + MCP + Verifiable Claim Gate; npm publish ready pending 2FA OTP)
+
+**2026-12-03 `v4.0.0` shipped & GitHub Release published (`8d63c2f`, `SCHEMA_VERSION = 4.0.0`, `EXTRACTION_REVISION = 41`, `BM25_INDEX_VERSION = 5`, `Apache-2.0`).**
+- **GitHub Release (LIVE):** https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v4.0.0 (verified assets attached: `pdf-decompiler-4.0.0.tgz`, `pdf-decompiler-4.0.0.mcpb`, `pdf-decompiler-4.0.0.spdx.json`, `checksums.sha256`).
+- **npm publication (`pdf-decompiler@4.0.0`):** Package name `pdf-decompiler` verified unclaimed (`E404`), logged in as `noobieisgod`, tarball (`570.3 kB`, `117` files) + isolated `--omit=optional` consumer install verified, `0` audit vulnerabilities (prod & dev). Blocked ONLY on interactive npm 2FA (`E403: Two-factor authentication or granular access token with bypass 2fa enabled is required`). Run `npm publish --access public --otp=<6-digit-code>` to publish immediately.
+- **Phase 5 deliverables:** Unified CLI (`src/cli/index.mjs`, `src/index.mjs`: `mcp`, `setup`, `inspect`, `search`, `read`, `table`, `crop`, `verify`, `gate`, `ocr install`, `doctor`), Agent Skill (`skills/pdf-decompiler/SKILL.md`), `pdf-decompiler` package + `pdf-decompiler-mcp` bin alias + `./verify` export, cross-platform CI matrix (`windows-latest`, `ubuntu-latest`, `macos-latest` × Node 22/24), v4.0 `README.md`, `CHANGELOG.md`, `MIGRATION.md`, and `test/cli.test.mjs` (`151/151` total unit tests pass, `0` fail, `17` intentional gated skips).
 
 **2026-12-03 Phase 4 shipped (`EXTRACTION_REVISION = 41`, `Apache-2.0`, zero MuPDF, zero copyleft).**
 - **Apache-2.0 PDFium WASM + PDF.js vector path backend:** Replaced `mupdf` (`AGPL-3.0-only`) with `@hyzyla/pdfium@3.0.0` (MIT / BSD-3-Clause Chromium PDFium WASM, `src/backend/pdfium-runtime.mjs`) and PDF.js v5 DrawOPS CTM vector path extraction (`src/backend/pdfjs-vectors.mjs`, `backend: 'hybrid-pdfium-pdfjs'`). Uninstalled `mupdf`, deleted `mupdf-runtime.mjs`/`mupdf-page-data.mjs`, relicensed `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `package.json`, `manifest.json`, and license/repo/package scripts cleanly to **`Apache-2.0`**.

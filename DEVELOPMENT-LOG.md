@@ -371,3 +371,22 @@ Chronological record of substantive autonomous engineering sessions across agent
   - **License check (`npm run license:check`):** `89` packages checked, **0** copyleft-only dependencies (`Apache-2.0`, `MIT`, `BSD`, `ISC`).
   - **Local real-world PDFs (`npm run test:local-pdfs`):** `Heavy Test One.pdf` 94pp `7.38 s`, `Medium Test One.pdf` 16pp `1.14 s`, `Medium Test Two.pdf` 30pp `2.31 s`.
 - **Next action:** Execute Phase 5 — unified CLI (`src/cli/index.mjs`), Agent Skill (`skills/pdf-decompiler/SKILL.md`), cross-platform CI, `pdf-decompiler@4.0.0` package/README/CHANGELOG/MIGRATION, full release gates, npm publish + GitHub Release `v4.0.0`.
+
+---
+
+## 2026-12-03 — Phase 5: Unified CLI, Agent Skill, Cross-Platform CI & `v4.0.0` Release
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon)
+- **Starting commit:** `9b3ae81` (Phase 4)
+- **Release commit / tag:** `8d63c2f` / `v4.0.0`
+- **Objective:** Ship unified CLI (`src/cli/index.mjs`), Agent Skill (`skills/pdf-decompiler/SKILL.md`), cross-platform CI (`windows-latest`, `ubuntu-latest`, `macos-latest`), `pdf-decompiler@4.0.0` package/README/CHANGELOG/MIGRATION, pass all release gates, publish GitHub Release `v4.0.0`, and publish `pdf-decompiler@4.0.0` to npm.
+- **Key files added/changed:**
+  - Added: `src/cli/index.mjs`, `skills/pdf-decompiler/SKILL.md`, `test/cli.test.mjs`.
+  - Updated: `src/index.mjs`, `src/backend/pdfjs-vectors.mjs` (added `import '../../pdfjs-polyfill.mjs'` to fix isolated `--omit=optional` consumer installs without `@napi-rs/canvas`), `package.json`, `package-lock.json`, `manifest.json`, `.github/workflows/ci.yml`, `scripts/check-repository.mjs`, `scripts/release-verify.mjs` (Node 24 Windows `npm-cli.js` spawn), `test/migration.test.mjs`, `README.md`, `CHANGELOG.md`, `MIGRATION.md`.
+- **Verified release gates:**
+  - `npm run schemas:generate`, `npm run check` (`75,592` paths), `npm run docs:check` (`35` Markdown files), `npm run fixtures:verify` (`47` fixtures), `npm run license:check` (`89` packages, `0` copyleft-only), `npm run evaluation:verify`, `npm audit --omit=dev --audit-level=high` (`0` vulnerabilities), `npm audit --audit-level=high` (`0` vulnerabilities), `PDF_DECOMPILER_PUBLICATION_AUTHORIZED=true node scripts/release-verify.mjs --release-time` (`pdf-decompiler` unclaimed).
+  - `node scripts/verify-packages.mjs artifacts/package-verification-4.0.0`: PASS (`pdf-decompiler-4.0.0.tgz` `570,316` B SHA-256 `3d79b46fed...`, `pdf-decompiler-4.0.0.mcpb` `1,754` files, `pdf-decompiler-4.0.0.spdx.json`, `checksums.sha256`, isolated `--omit=optional` consumer MCP extraction verified).
+  - Tests: `151` passed, `0` failed, `17` intentional gated skips (`test/cli.test.mjs` verified end-to-end on `evaluation/samples/sample-annual-report.pdf`), `22/22` live Tesseract OCR, `2/2` live pure-Node ONNX PP-OCR (`387 ms`), `12/12` live TypeSafe AI Jev benchmark (`1.15 s`).
+- **Published artifacts & blocker:**
+  - **GitHub Release `v4.0.0`:** https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v4.0.0 (live with `.tgz`, `.mcpb`, `.spdx.json`, `checksums.sha256`).
+  - **npm publish blocker:** `npm publish --access public` as `noobieisgod` returned `E403: Two-factor authentication or granular access token with bypass 2fa enabled is required to publish packages`. User can publish in one command with `npm publish --access public --otp=<6-digit-code>`.
