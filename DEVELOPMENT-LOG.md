@@ -414,3 +414,16 @@ Chronological record of substantive autonomous engineering sessions across agent
   - `npm run test:local-pdfs`: passed (Heavy Test One 94p 7.45 s, Medium Test One 16p 1.54 s, Medium Test Two 30p 2.28 s)
   - `node scripts/verify-packages.mjs artifacts/package-verification-4.0.1`: `pdf-decompiler-4.0.1.tgz` (598,608 B, 117 files), `pdf-decompiler-4.0.1.mcpb` (30,669,235 B), `pdf-decompiler-4.0.1.spdx.json` (5,127 B)
 - **Next action:** Push `v4.0.1` + tag to GitHub, confirm all 6 cross-platform CI jobs pass green, publish GitHub Release `v4.0.1`, and let user run `npm publish --access public --otp=<code>`.
+
+---
+
+## 2026-12-03 20:49 +08:00 — GitHub/npm SEO, Human README Rewrite & GitHub Pages Site
+
+- **Agent / Model:** Google Antigravity (Gemini 4 Neon orchestrator + 2 parallel Flash subagents on disjoint files)
+- **Starting commit:** `b56f1bc` (`v4.0.1` GitHub Release live, 6/6 Cross-Platform CI green)
+- **Objective:** Improve GitHub, npm, Google, and AI-search (GEO) discoverability, rewrite `README.md` in a natural human engineering voice, build a static editorial website deployed via GitHub Pages, and adopt concise human-like commit messages going forward.
+- **Changes:**
+  - `README.md` & `package.json`: Rewrote README in direct engineering prose (0 em-dashes, embedded walkthrough GIF + crop proof PNG, preserved `#mcp-tool-surface` anchor); updated `package.json` `description`, `homepage`, canonical `pdf-decompiler-mcp` repo URLs, and 20 npm `keywords`.
+  - `website/` & `.github/workflows/pages.yml`: Created static editorial site (`index.html`, `claim-gate.html`, `mcp-setup.html`, `styles.css`, `app.js`, `robots.txt`, `sitemap.xml`, `llms.txt`, `.nojekyll`, `assets/og-card.png`, copied demo GIF & crop PNG) with `SoftwareApplication`, `FAQPage`, `TechArticle`, and `HowTo` JSON-LD + Open Graph / Twitter cards.
+  - GitHub repo metadata: Updated description, homepage (`https://noobieisgod.github.io/pdf-decompiler-mcp/`), 20 topics, and enabled GitHub Pages (`build_type=workflow`).
+- **Validation:** `npm run check` (75,780 paths), `npm run docs:check` (35 Markdown files), `node --test test/cli.test.mjs test/v4-audit-fixes.test.mjs` (10/10 pass), `node --check website/app.js`, JSON-LD parse validation, and live HTTP 200 checks on deployed GitHub Pages URLs.

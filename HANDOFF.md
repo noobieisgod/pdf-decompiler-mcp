@@ -1,6 +1,11 @@
 # Handoff
 
-**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — **`v4.0.1` Adversarial Audit & Hardening Release READY**, Apache-2.0, Linux CI + ONNX PP-OCR + Security + Claim Gate + CLI + Packaging fixes verified)
+**Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — `v4.0.1` released on GitHub, GitHub/npm/Pages SEO + human-voiced README & static site live)
+
+**2026-12-03 SEO, human README & GitHub Pages site shipped (plus human-like commit style preference):**
+- **Commit style note for future sessions:** Keep commit messages natural, concise, and human-like (small logical commits, plain phrasing, no robotic version/laundry-list prefixes).
+- **GitHub & npm SEO:** Updated GitHub repo description, homepage (`https://noobieisgod.github.io/pdf-decompiler-mcp/`), and all 20 topic tags; updated `package.json` description, canonical `pdf-decompiler-mcp` URLs, homepage, and 20 npm keywords; rewrote `README.md` in a direct human engineering voice with embedded walkthrough GIF and crop proof PNG.
+- **Static Docs Site (`website/`, `.github/workflows/pages.yml`):** Added zero-framework editorial landing page (`index.html`), `claim-gate.html`, `mcp-setup.html`, `sitemap.xml`, `robots.txt`, `llms.txt` (AI search / GEO), `SoftwareApplication` / `FAQPage` / `TechArticle` / `HowTo` JSON-LD, and `website/assets/og-card.png` (1200x630).
 
 **2026-12-03 `v4.0.1` post-release adversarial audit & full hardening completed (`SCHEMA_VERSION = 4.0.0`, `EXTRACTION_REVISION = 41`, `BM25_INDEX_VERSION = 5`, `Apache-2.0`).**
 - **Audit Scope:** Launched 4 independent adversarial audit subagents across Backend/OCR, MCP/Security/Retrieval, Claim Gate/CLI, and Docs/Packaging/CI/QA, plus inspected live GitHub Actions CI run `46996859365` (which exposed a Linux `prlimit` crash in `src/runtime/subprocess.mjs`).
