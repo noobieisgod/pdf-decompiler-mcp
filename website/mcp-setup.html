@@ -56,8 +56,12 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="./">
+        <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+          <rect x="3" y="2.5" width="13" height="16" rx="2" stroke="#2563eb" stroke-width="2" />
+          <path d="M8 6.5h4M8 10h4M8 13.5h2.5" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M16.5 7.5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1" stroke="#0a2540" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
         <span>PDF Decompiler</span>
-        <span class="brand-version">v4.0.1</span>
       </a>
       <nav class="site-nav" aria-label="Primary navigation">
         <a href="./">Overview</a>
@@ -65,51 +69,61 @@
         <a href="./claim-gate.html">Claim Gate</a>
         <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
         <a href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
+        <a class="nav-cta" href="./#quickstart">Get Started</a>
       </nav>
     </div>
   </header>
 
-  <main class="container">
-    <section aria-labelledby="setup-title">
-      <span class="eyebrow">Stdio MCP · Schema v4.0.0 · 10 Composable Tools</span>
-      <h1 id="setup-title">MCP Client Setup Guide</h1>
-      <p class="lead">
-        All clients below connect over stdio to the same 10-tool server. Requires Node.js <code>22</code> or <code>24</code>. Replace <code>/path/to/pdfs</code> with the directory your agent is allowed to read.
-      </p>
+  <main>
+    <section class="band-page-header" aria-labelledby="setup-title">
+      <div class="container">
+        <h1 id="setup-title">MCP Client Setup Guide</h1>
+        <p class="lead">
+          All clients below connect over stdio to the same 10-tool server (Schema v4.0.0) on Node.js <code>22</code> or <code>24</code>. Replace <code>/path/to/pdfs</code> with the directory your agent is allowed to read.
+        </p>
 
-      <div class="code-block">
-        <div class="code-header">
-          <span>Generate a snippet directly from the CLI</span>
-          <button class="copy-btn" type="button" data-copy-target="setup-gen">Copy</button>
-        </div>
-        <pre><code id="setup-gen">npx -y pdf-decompiler setup --client claude-code --allow-root ./pdfs
+        <div class="code-block">
+          <div class="code-header">
+            <span>Generate a snippet directly from the CLI</span>
+            <button class="copy-btn" type="button" data-copy-target="setup-gen">Copy</button>
+          </div>
+          <pre><code id="setup-gen">npx -y pdf-decompiler setup --client claude-code --allow-root ./pdfs
 npx -y pdf-decompiler setup --client codex --allow-root ./pdfs
 npx -y pdf-decompiler setup --client claude-desktop --allow-root ./pdfs
 npx -y pdf-decompiler setup --client vscode --allow-root ./pdfs
 npx -y pdf-decompiler setup --client cursor --allow-root ./pdfs</code></pre>
+        </div>
       </div>
     </section>
 
-    <section aria-labelledby="clients-heading">
-      <h2 id="clients-heading">Copy-paste configurations by client</h2>
-
-      <h3>Claude Code</h3>
-      <div class="code-block">
-        <div class="code-header">
-          <span>bash</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-claude-code">Copy</button>
+    <section class="band band-white" aria-labelledby="clients-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="clients-heading">Copy-paste configurations by client</h2>
+          <p>Select your MCP host below. Each configuration launches <code>pdf-decompiler mcp</code> over stdio with workspace root confinement.</p>
         </div>
-        <pre><code id="cfg-claude-code">claude mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs</code></pre>
-      </div>
 
-      <h3>Claude Desktop</h3>
-      <p class="small muted">Config path: <code>%APPDATA%\Claude\claude_desktop_config.json</code> (Windows) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS).</p>
-      <div class="code-block">
-        <div class="code-header">
-          <span>claude_desktop_config.json</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-claude-desktop">Copy</button>
-        </div>
-        <pre><code id="cfg-claude-desktop">{
+        <div class="client-stack">
+          <article class="client-card">
+            <h3>Claude Code</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-claude-code">Copy</button>
+              </div>
+              <pre><code id="cfg-claude-code">claude mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs</code></pre>
+            </div>
+          </article>
+
+          <article class="client-card">
+            <h3>Claude Desktop</h3>
+            <p class="small muted">Config path: <code>%APPDATA%\Claude\claude_desktop_config.json</code> (Windows) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS).</p>
+            <div class="code-block">
+              <div class="code-header">
+                <span>claude_desktop_config.json</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-claude-desktop">Copy</button>
+              </div>
+              <pre><code id="cfg-claude-desktop">{
   "mcpServers": {
     "pdf-decompiler": {
       "command": "npx",
@@ -117,34 +131,38 @@ npx -y pdf-decompiler setup --client cursor --allow-root ./pdfs</code></pre>
     }
   }
 }</code></pre>
-      </div>
+            </div>
+          </article>
 
-      <h3>OpenAI Codex (CLI &amp; Desktop)</h3>
-      <div class="code-block">
-        <div class="code-header">
-          <span>bash</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-codex-cli">Copy</button>
-        </div>
-        <pre><code id="cfg-codex-cli">codex mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs</code></pre>
-      </div>
-      <div class="code-block">
-        <div class="code-header">
-          <span>~/.codex/config.toml</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-codex-toml">Copy</button>
-        </div>
-        <pre><code id="cfg-codex-toml">[mcp_servers.pdf-decompiler]
+          <article class="client-card">
+            <h3>OpenAI Codex (CLI &amp; Desktop)</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-codex-cli">Copy</button>
+              </div>
+              <pre><code id="cfg-codex-cli">codex mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-header">
+                <span>~/.codex/config.toml</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-codex-toml">Copy</button>
+              </div>
+              <pre><code id="cfg-codex-toml">[mcp_servers.pdf-decompiler]
 command = "npx"
 args = ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]</code></pre>
-      </div>
+            </div>
+          </article>
 
-      <h3>Cursor</h3>
-      <p class="small muted">Project config <code>.cursor/mcp.json</code> or global <code>~/.cursor/mcp.json</code>.</p>
-      <div class="code-block">
-        <div class="code-header">
-          <span>.cursor/mcp.json</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-cursor">Copy</button>
-        </div>
-        <pre><code id="cfg-cursor">{
+          <article class="client-card">
+            <h3>Cursor</h3>
+            <p class="small muted">Project config <code>.cursor/mcp.json</code> or global <code>~/.cursor/mcp.json</code>.</p>
+            <div class="code-block">
+              <div class="code-header">
+                <span>.cursor/mcp.json</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-cursor">Copy</button>
+              </div>
+              <pre><code id="cfg-cursor">{
   "mcpServers": {
     "pdf-decompiler": {
       "command": "npx",
@@ -152,15 +170,17 @@ args = ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]</code></
     }
   }
 }</code></pre>
-      </div>
+            </div>
+          </article>
 
-      <h3>Windsurf</h3>
-      <div class="code-block">
-        <div class="code-header">
-          <span>~/.codeium/windsurf/mcp_config.json</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-windsurf">Copy</button>
-        </div>
-        <pre><code id="cfg-windsurf">{
+          <article class="client-card">
+            <h3>Windsurf</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>~/.codeium/windsurf/mcp_config.json</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-windsurf">Copy</button>
+              </div>
+              <pre><code id="cfg-windsurf">{
   "mcpServers": {
     "pdf-decompiler": {
       "command": "npx",
@@ -168,16 +188,18 @@ args = ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]</code></
     }
   }
 }</code></pre>
-      </div>
+            </div>
+          </article>
 
-      <h3>VS Code</h3>
-      <p class="small muted">VS Code uses <code>"servers"</code> with <code>"type": "stdio"</code> in <code>.vscode/mcp.json</code>, not <code>"mcpServers"</code>.</p>
-      <div class="code-block">
-        <div class="code-header">
-          <span>.vscode/mcp.json</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-vscode">Copy</button>
-        </div>
-        <pre><code id="cfg-vscode">{
+          <article class="client-card">
+            <h3>VS Code</h3>
+            <p class="small muted">VS Code uses <code>"servers"</code> with <code>"type": "stdio"</code> in <code>.vscode/mcp.json</code>, not <code>"mcpServers"</code>.</p>
+            <div class="code-block">
+              <div class="code-header">
+                <span>.vscode/mcp.json</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-vscode">Copy</button>
+              </div>
+              <pre><code id="cfg-vscode">{
   "servers": {
     "pdf-decompiler": {
       "type": "stdio",
@@ -186,69 +208,124 @@ args = ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]</code></
     }
   }
 }</code></pre>
-      </div>
+            </div>
+          </article>
 
-      <h3>Antigravity (<code>agy</code>)</h3>
-      <div class="code-block">
-        <div class="code-header">
-          <span>bash (writes ~/.gemini/config/mcp_config.json)</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-agy">Copy</button>
+          <article class="client-card">
+            <h3>Antigravity (<code>agy</code>)</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash (writes ~/.gemini/config/mcp_config.json)</span>
+                <button class="copy-btn" type="button" data-copy-target="cfg-agy">Copy</button>
+              </div>
+              <pre><code id="cfg-agy">agy mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs</code></pre>
+            </div>
+          </article>
         </div>
-        <pre><code id="cfg-agy">agy mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs</code></pre>
-      </div>
-    </section>
-
-    <section aria-labelledby="security-heading">
-      <h2 id="security-heading">Workspace confinement &amp; <code>doctor</code> diagnostics</h2>
-      <div class="grid-2">
-        <div class="panel">
-          <h3>Deny-by-default &amp; <code>roots/list</code> confinement</h3>
-          <p>Without <code>--allow-root</code>, all local file reads are denied. Symlinks and paths outside configured allow-roots (or inside <code>--deny-root</code>) are rejected with <code>path_denied</code>.</p>
-          <p class="small muted">When an MCP client supports <code>roots/list</code>, workspace roots act as a monotonic intersection: they can further confine access to the active workspace, and never widen <code>--allow-root</code>.</p>
-        </div>
-        <div class="panel">
-          <h3>Preflight with <code>pdf-decompiler doctor</code></h3>
-          <p>Run <code>doctor</code> before troubleshooting client issues. It checks Node version, <code>--allow-root</code> directories, state/cache initialization, PDFium WASM startup, Tesseract/ONNX availability, and optional verification env vars without exposing secrets.</p>
-        </div>
-      </div>
-
-      <div class="code-block">
-        <div class="code-header">
-          <span>bash</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-doctor">Copy</button>
-        </div>
-        <pre><code id="cfg-doctor">npx -y pdf-decompiler doctor --allow-root /path/to/pdfs</code></pre>
       </div>
     </section>
 
-    <section aria-labelledby="onnx-heading">
-      <h2 id="onnx-heading">Optional pure-Node ONNX PP-OCRv5</h2>
-      <p>
-        Tesseract CLI is used by default for scanned pages. If you want zero-Python PP-OCRv5 inside Node without bundling ~293 MB of native binaries for everyone, install the optional <code>onnxruntime-node</code> peer dependency and download the SHA-256-verified models:
-      </p>
-      <div class="code-block">
-        <div class="code-header">
-          <span>bash</span>
-          <button class="copy-btn" type="button" data-copy-target="cfg-onnx">Copy</button>
+    <section class="band band-slate" aria-labelledby="security-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="security-heading">Workspace confinement &amp; <code>doctor</code> diagnostics</h2>
         </div>
-        <pre><code id="cfg-onnx">npm install onnxruntime-node
+
+        <div class="grid-2">
+          <div class="panel">
+            <h3>Deny-by-default &amp; <code>roots/list</code> confinement</h3>
+            <p>Without <code>--allow-root</code>, all local file reads are denied. Symlinks and paths outside configured allow-roots (or inside <code>--deny-root</code>) are rejected with <code>path_denied</code>.</p>
+            <p class="small muted">When an MCP client supports <code>roots/list</code>, workspace roots act as a monotonic intersection: they can further confine access to the active workspace, and never widen <code>--allow-root</code>.</p>
+          </div>
+          <div class="panel">
+            <h3>Preflight with <code>pdf-decompiler doctor</code></h3>
+            <p>Run <code>doctor</code> before troubleshooting client issues. It checks Node version, <code>--allow-root</code> directories, state/cache initialization, PDFium WASM startup, Tesseract/ONNX availability, and optional verification env vars without exposing secrets.</p>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>bash</span>
+            <button class="copy-btn" type="button" data-copy-target="cfg-doctor">Copy</button>
+          </div>
+          <pre><code id="cfg-doctor">npx -y pdf-decompiler doctor --allow-root /path/to/pdfs</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-white" aria-labelledby="onnx-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="onnx-heading">Optional pure-Node ONNX PP-OCRv5</h2>
+          <p>
+            Tesseract CLI is used by default for scanned pages. If you want zero-Python PP-OCRv5 inside Node without bundling ~293 MB of native binaries for everyone, install the optional <code>onnxruntime-node</code> peer dependency and download the SHA-256-verified models:
+          </p>
+        </div>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>bash</span>
+            <button class="copy-btn" type="button" data-copy-target="cfg-onnx">Copy</button>
+          </div>
+          <pre><code id="cfg-onnx">npm install onnxruntime-node
 npx -y pdf-decompiler ocr install
 npx -y pdf-decompiler mcp --ocr-engine onnx --allow-root /path/to/pdfs</code></pre>
+        </div>
+        <p class="small muted">Pass <code>--dir &lt;path&gt;</code> to <code>ocr install</code> if you want to store models in a custom directory.</p>
       </div>
-      <p class="small muted">Pass <code>--dir &lt;path&gt;</code> to <code>ocr install</code> if you want to store models in a custom directory.</p>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="footer-inner">
-      <span>PDF Decompiler v4.0.1 · Apache-2.0 License</span>
-      <div class="footer-links">
-        <a href="./">Overview</a>
-        <a href="./mcp-setup.html">MCP Setup</a>
-        <a href="./claim-gate.html">Claim Gate</a>
-        <a href="./llms.txt">llms.txt</a>
-        <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
-        <a href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="footer-brand" href="./">
+            <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+              <rect x="3" y="2.5" width="13" height="16" rx="2" stroke="#60a5fa" stroke-width="2" />
+              <path d="M8 6.5h4M8 10h4M8 13.5h2.5" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M16.5 7.5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1" stroke="#cbd5e1" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <span>PDF Decompiler</span>
+          </a>
+          <p class="footer-summary">Local-first PDF evidence, cited retrieval, and verifiable claim gate for AI agents on Node.js 22 and 24.</p>
+          <p class="small">Apache-2.0 License, version 4.0.1</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Product</h4>
+          <ul>
+            <li><a href="./">Overview</a></li>
+            <li><a href="./mcp-setup.html">MCP Setup</a></li>
+            <li><a href="./claim-gate.html">Claim Gate</a></li>
+            <li><a href="./#quickstart">Quickstart</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/TOOLS.md">Tool Reference</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/CLIENT-COMPATIBILITY.md">Client Compatibility</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/VERIFICATION-BENCHMARK.md">Verification Benchmark</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Links</h4>
+          <ul>
+            <li><a href="./llms.txt">llms.txt</a></li>
+            <li><a href="./sitemap.xml">sitemap.xml</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a></li>
+            <li><a href="https://www.npmjs.com/package/pdf-decompiler">npm</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>PDF Decompiler v4.0.1 (Apache-2.0)</span>
+        <span>Built for local CPU execution on Windows, macOS, and Linux</span>
       </div>
     </div>
   </footer>

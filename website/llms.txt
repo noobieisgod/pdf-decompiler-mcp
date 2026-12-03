@@ -56,6 +56,7 @@ npx -y pdf-decompiler mcp --allow-root /path/to/pdfs
 - Overview: https://noobieisgod.github.io/pdf-decompiler-mcp/
 - MCP Setup Guide: https://noobieisgod.github.io/pdf-decompiler-mcp/mcp-setup.html
 - Claim Gate Deep Dive: https://noobieisgod.github.io/pdf-decompiler-mcp/claim-gate.html
+- Sitemap: https://noobieisgod.github.io/pdf-decompiler-mcp/sitemap.xml
 
 ## Repository & Package
 

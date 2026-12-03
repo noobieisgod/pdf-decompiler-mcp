@@ -2,16 +2,18 @@
   const root = document.documentElement;
 
   for (const btn of document.querySelectorAll('[data-copy-target]')) {
+    let resetTimer = null;
+    const defaultLabel = btn.textContent;
     btn.addEventListener('click', async () => {
       const target = document.getElementById(btn.dataset.copyTarget);
       if (!target || !navigator.clipboard) return;
       try {
         await navigator.clipboard.writeText(target.textContent.trim());
-        const prev = btn.textContent;
         btn.textContent = 'Copied';
         btn.classList.add('copied');
-        setTimeout(() => {
-          btn.textContent = prev;
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          btn.textContent = defaultLabel;
           btn.classList.remove('copied');
         }, 1600);
       } catch {

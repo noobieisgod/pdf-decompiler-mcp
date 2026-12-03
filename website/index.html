@@ -89,8 +89,12 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="./">
+        <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+          <rect x="3" y="2.5" width="13" height="16" rx="2" stroke="#2563eb" stroke-width="2" />
+          <path d="M8 6.5h4M8 10h4M8 13.5h2.5" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M16.5 7.5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1" stroke="#0a2540" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
         <span>PDF Decompiler</span>
-        <span class="brand-version">v4.0.1</span>
       </a>
       <nav class="site-nav" aria-label="Primary navigation">
         <a href="./" aria-current="page">Overview</a>
@@ -98,63 +102,242 @@
         <a href="./claim-gate.html">Claim Gate</a>
         <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
         <a href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
+        <a class="nav-cta" href="#quickstart">Get Started</a>
       </nav>
     </div>
   </header>
 
-  <main class="container">
-    <section aria-labelledby="hero-title">
-      <span class="eyebrow">Apache-2.0 · Node 22 / 24 · CPU-Only · Zero AGPL</span>
-      <h1 id="hero-title">Local-first PDF evidence, cited retrieval, and claim verification for AI agents</h1>
-      <p class="lead">
-        Dumping a 100-page financial filing or technical manual into a prompt burns tens of thousands of tokens, scrambles multi-column layouts, and drops table unit headers like <code>(in millions)</code>. PDF Decompiler extracts coordinate-cited text, verbatim table units, and clipped visual proofs locally, then verifies numeric claims against cited elements before your agent answers.
-      </p>
-
-      <div class="hero-cmd-row">
-        <div class="cmd-pill">
-          <span class="cmd-prompt" aria-hidden="true">$</span>
-          <code id="hero-install-cmd">npx -y pdf-decompiler inspect report.pdf</code>
-          <button class="copy-btn" type="button" data-copy-target="hero-install-cmd">Copy</button>
+  <main>
+    <section class="band-hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 id="hero-title">Stop agents from misreading PDFs.</h1>
+          <p>
+            Extract coordinate-cited text, tables with verbatim unit headers, and clipped visual proofs locally on CPU under Apache-2.0. Search 100-page filings within strict token budgets and verify numeric claims against source elements before your agent answers.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="#quickstart">Quickstart Guide</a>
+            <a class="btn" href="https://github.com/noobieisgod/pdf-decompiler-mcp">View on GitHub</a>
+          </div>
+          <div class="cmd-bar">
+            <span class="cmd-bar-left">
+              <span class="cmd-prompt" aria-hidden="true">$</span>
+              <code id="hero-install-cmd">npx -y pdf-decompiler inspect report.pdf</code>
+            </span>
+            <button class="copy-btn" type="button" data-copy-target="hero-install-cmd">Copy</button>
+          </div>
         </div>
-        <a class="btn btn-primary" href="./mcp-setup.html">Configure MCP Client</a>
-        <a class="btn" href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
-        <a class="btn" href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
-      </div>
-
-      <div class="media-grid">
-        <figure class="figure-card">
-          <img src="./assets/demo-walkthrough.gif" width="960" height="540" alt="Terminal walkthrough showing pdf-decompiler inspect, cited BM25 search, compact Markdown read, and crop commands">
-          <figcaption>CLI walkthrough: inspecting structure, running page-level BM25 search, reading compact cited Markdown, and writing a visual proof crop.</figcaption>
-        </figure>
-        <figure class="figure-card">
-          <img src="./assets/demo-crop-proof.png" width="640" height="400" alt="Clipped PNG rendering from PDFium showing a financial table region extracted via pdf-decompiler crop">
-          <figcaption>Clipped PDFium crop (<code>pdf-decompiler crop</code> / <code>pdf_render_page</code>) for visual confirmation when table layout or charts need pixel verification.</figcaption>
+        <figure class="preview-frame">
+          <img src="./assets/demo-walkthrough.gif" width="1080" height="640" alt="Terminal walkthrough showing pdf-decompiler inspect, cited BM25 search, compact Markdown read, and visual proof crop commands">
+          <figcaption class="preview-caption">CLI workflow: inspect document structure, run cited BM25 search, read compact Markdown, and crop visual proof.</figcaption>
         </figure>
       </div>
     </section>
 
-    <section aria-labelledby="quickstart-heading">
-      <h2 id="quickstart-heading">Quickstart across CLI and MCP clients</h2>
-      <p>One package (<code>pdf-decompiler</code>) ships the CLI, the 10-tool stdio MCP server, and an Agent Skill. Choose your environment below.</p>
+    <section class="compat-strip" aria-label="Supported MCP clients">
+      <div class="container">
+        <p class="compat-label">Works with your existing agent stack</p>
+        <div class="compat-list">
+          <span class="compat-item">Claude Code</span>
+          <span class="compat-item">OpenAI Codex</span>
+          <span class="compat-item">Claude Desktop</span>
+          <span class="compat-item">VS Code</span>
+          <span class="compat-item">Cursor</span>
+          <span class="compat-item">Windsurf</span>
+          <span class="compat-item">Antigravity</span>
+        </div>
+      </div>
+    </section>
 
-      <div class="tabs" data-tabs>
-        <div class="tab-list" role="tablist" aria-label="Setup options">
-          <button class="tab-btn" role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="true" type="button">CLI</button>
-          <button class="tab-btn" role="tab" id="tab-claude-code" aria-controls="panel-claude-code" aria-selected="false" type="button">Claude Code</button>
-          <button class="tab-btn" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" type="button">Codex</button>
-          <button class="tab-btn" role="tab" id="tab-claude-desktop" aria-controls="panel-claude-desktop" aria-selected="false" type="button">Claude Desktop</button>
-          <button class="tab-btn" role="tab" id="tab-vscode" aria-controls="panel-vscode" aria-selected="false" type="button">VS Code</button>
-          <button class="tab-btn" role="tab" id="tab-cursor" aria-controls="panel-cursor" aria-selected="false" type="button">Cursor</button>
+    <section class="band band-white" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="features-heading">Built for bounded retrieval and verifiable evidence</h2>
+          <p>Every tool response is designed to keep context windows small, citations traceable to an exact document generation, and numbers auditable.</p>
         </div>
 
-        <div class="tab-panel" role="tabpanel" id="panel-cli" aria-labelledby="tab-cli">
-          <h3 class="tab-panel-heading">CLI</h3>
-          <div class="code-block">
-            <div class="code-header">
-              <span>bash</span>
-              <button class="copy-btn" type="button" data-copy-target="code-cli">Copy</button>
+        <div class="showcase-row">
+          <div class="showcase-text">
+            <p class="showcase-kicker">Cited Retrieval</p>
+            <h3>Search and cite without dumping 100 pages into context</h3>
+            <p>
+              <code>pdf_search</code> builds a local inverted index and runs BM25, phrase, semantic, or hybrid queries across pages within a strict token budget. Each hit returns a compact excerpt with <code>pageId</code>, canonical <code>elementId</code>, and displayed-page <code>bbox</code> coordinates in points.
+            </p>
+            <ul>
+              <li>Every ID binds to an immutable <code>extractionFingerprint</code> so stale citations fail closed.</li>
+              <li>Unscanned or incomplete pages emit <code>search_text_coverage_incomplete</code> warnings so agents never mistake skipped pages for missing facts.</li>
+              <li>Paginate cleanly with signed cursors instead of truncating mid-sentence.</li>
+            </ul>
+          </div>
+          <div class="showcase-visual">
+            <div class="code-block">
+              <div class="code-header">
+                <span>pdf_search response (compact citation)</span>
+                <button class="copy-btn" type="button" data-copy-target="showcase-search-json">Copy</button>
+              </div>
+              <pre><code id="showcase-search-json">{
+  "documentId": "doc_01j8k9m2p4",
+  "extractionFingerprint": "fp_41_a9f3c20e",
+  "textCoverage": { "status": "complete", "indexedPages": 48 },
+  "hits": [
+    {
+      "page": 12,
+      "pageId": "page:12",
+      "elementId": "table:12:1",
+      "score": 11.42,
+      "bbox": [48, 162, 540, 318],
+      "excerpt": "Consolidated revenue (in millions): FY2025 $42.5"
+    }
+  ]
+}</code></pre>
             </div>
-            <pre><code id="code-cli"># Inspect structure, outline, and table counts
+          </div>
+        </div>
+
+        <div class="showcase-row showcase-row--media-left">
+          <div class="showcase-visual">
+            <figure class="preview-frame">
+              <img src="./assets/demo-crop-proof.png" width="640" height="400" alt="Clipped PNG rendering from PDFium showing a financial table region extracted via pdf-decompiler crop">
+              <figcaption class="preview-caption">Clipped PDFium crop via <code>pdf-decompiler crop</code> or <code>pdf_render_page</code> using the table <code>sourceBbox</code>.</figcaption>
+            </figure>
+          </div>
+          <div class="showcase-text">
+            <p class="showcase-kicker">Structured Tables &amp; Visual Proof</p>
+            <h3>Keep table units, headers, and pixel proof intact</h3>
+            <p>
+              Standard text extractors strip surrounding unit captions and merge columns across multi-column pages. <code>pdf_get_element</code> slices rows and columns while preserving <code>tableContext</code>: the verbatim preceding <code>title</code>, unit notes like <code>(in millions)</code> or <code>(in thousands)</code>, canonical headers, and a union <code>sourceBbox</code>.
+            </p>
+            <p>
+              When a dense financial statement or diagram requires visual confirmation, pass <code>sourceBbox</code> directly to <code>pdf_render_page</code> to clip a bounded PNG or JPEG via Chromium PDFium WASM without rendering the entire document.
+            </p>
+          </div>
+        </div>
+
+        <div class="showcase-row">
+          <div class="showcase-text">
+            <p class="showcase-kicker">Claim Verification</p>
+            <h3>Verify every number before your agent answers</h3>
+            <p>
+              Before presenting a dollar figure, percentage, or date, agents call <code>pdf_verify_claim</code> with the claim string and 1 to 12 cited <code>elementIds</code>. Stage 1 runs offline in 0 to 1 ms on CPU to check years, currencies, accounting negatives like <code>(15.0)</code>, table unit scales (with per-share/EPS exemption), and derived arithmetic.
+            </p>
+            <p>
+              Optional Stage 2 semantic scoring supports TypeSafe AI <code>Jev</code>, <code>gemini-decisions</code>, and <code>openai-compat</code>. Every result emits a domain-separated HMAC-SHA256 attestation verified offline via <code>verifyAttestation()</code>, <code>pdf-decompiler gate</code>, or the Stop Hook.
+            </p>
+            <a class="showcase-link" href="./claim-gate.html">Read the Claim Gate architecture and attestation spec</a>
+          </div>
+          <div class="showcase-visual">
+            <div class="code-block">
+              <div class="code-header">
+                <span>pdf_verify_claim verdict + HMAC attestation</span>
+                <button class="copy-btn" type="button" data-copy-target="showcase-verify-json">Copy</button>
+              </div>
+              <pre><code id="showcase-verify-json">{
+  "verdict": "supported",
+  "stage": "deterministic",
+  "latencyMs": 0.4,
+  "checks": {
+    "years": "matched",
+    "currency": "USD",
+    "scale": "millions",
+    "arithmetic": "exact"
+  },
+  "attestation": {
+    "keyId": "local-hmac-v1",
+    "claimSha256": "8c1f9a04e2...",
+    "elementIds": ["table:12:1"],
+    "hmacSha256": "3b7d41c89e..."
+  }
+}</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-slate" aria-labelledby="capabilities-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="capabilities-heading">Core engineering capabilities</h2>
+          <p>Designed for local CPU execution, strict workspace boundaries, and predictable token accounting.</p>
+        </div>
+
+        <div class="grid-3">
+          <article class="capability-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V7l7-4z" /><path d="M9.5 12.2l1.8 1.8 3.5-3.8" /></svg>
+            </div>
+            <h3>Apache-2.0 PDFium + PDF.js</h3>
+            <p>Powered by Chromium PDFium WASM and PDF.js with zero AGPL or GPL dependencies in the extraction or rendering pipeline.</p>
+          </article>
+
+          <article class="capability-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 10h6M7 14h10M16 10h1" /></svg>
+            </div>
+            <h3>Local CPU OCR</h3>
+            <p>Triggers Tesseract CLI by default for scanned or unmapped-font pages, or opt into pure-Node ONNX PP-OCRv5 with SHA-256-pinned models.</p>
+          </article>
+
+          <article class="capability-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+            </div>
+            <h3>Deny-by-default security</h3>
+            <p>Requires explicit <code>--allow-root</code> paths, enforces monotonic MCP <code>roots/list</code> confinement, and blocks IPv4/IPv6 SSRF via DNS pinning.</p>
+          </article>
+
+          <article class="capability-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></svg>
+            </div>
+            <h3>CLI, Skill &amp; 10-tool MCP server</h3>
+            <p>One npm package provides a one-shot terminal CLI, an Agent Skill, and a schema-versioned 10-tool stdio MCP server for Node.js 22 and 24.</p>
+          </article>
+
+          <article class="capability-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" /><circle cx="11.5" cy="13" r="2.5" /><path d="M13.5 15l2 2" /></svg>
+            </div>
+            <h3>Multi-document &amp; folder search</h3>
+            <p>Rank across 2 to 8 open documents with shared BM25 statistics via <code>pdf_search_documents</code>, or scan up to 32 PDFs in an allowed directory.</p>
+          </article>
+
+          <article class="capability-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7" /><circle cx="17.5" cy="15.5" r="2.5" /></svg>
+            </div>
+            <h3>Token budgets &amp; signed cursors</h3>
+            <p>Compact structured mode cuts token volume by roughly 50%, while signed pagination cursors keep large page reads and table slices bounded.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-navy" id="quickstart" aria-labelledby="quickstart-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="quickstart-heading">Set up in under a minute</h2>
+          <p class="band-subtitle">One package (<code>pdf-decompiler</code>) ships the CLI, the 10-tool stdio MCP server, and an Agent Skill. Select your client below.</p>
+        </div>
+
+        <div class="tabs tabs-dark" data-tabs>
+          <div class="tab-list" role="tablist" aria-label="Setup options">
+            <button class="tab-btn" role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="true" type="button">CLI</button>
+            <button class="tab-btn" role="tab" id="tab-claude-code" aria-controls="panel-claude-code" aria-selected="false" type="button">Claude Code</button>
+            <button class="tab-btn" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" type="button">Codex</button>
+            <button class="tab-btn" role="tab" id="tab-claude-desktop" aria-controls="panel-claude-desktop" aria-selected="false" type="button">Claude Desktop</button>
+            <button class="tab-btn" role="tab" id="tab-vscode" aria-controls="panel-vscode" aria-selected="false" type="button">VS Code</button>
+            <button class="tab-btn" role="tab" id="tab-cursor" aria-controls="panel-cursor" aria-selected="false" type="button">Cursor</button>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-cli" aria-labelledby="tab-cli">
+            <h3 class="tab-panel-heading">CLI</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button" data-copy-target="code-cli">Copy</button>
+              </div>
+              <pre><code id="code-cli"># Inspect structure, outline, and table counts
 npx -y pdf-decompiler inspect report.pdf
 
 # Cited BM25 search (one excerpt per page)
@@ -168,39 +351,39 @@ npx -y pdf-decompiler crop report.pdf 1 --bbox 40,40,400,250 --out proof.png
 
 # Verify a factual claim locally against a cited element
 npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 million" --elements table:12:1 --provider auto</code></pre>
-          </div>
-        </div>
-
-        <div class="tab-panel" role="tabpanel" id="panel-claude-code" aria-labelledby="tab-claude-code">
-          <h3 class="tab-panel-heading">Claude Code</h3>
-          <div class="code-block">
-            <div class="code-header">
-              <span>bash</span>
-              <button class="copy-btn" type="button" data-copy-target="code-claude-code">Copy</button>
             </div>
-            <pre><code id="code-claude-code">claude mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root ./pdfs</code></pre>
           </div>
-        </div>
 
-        <div class="tab-panel" role="tabpanel" id="panel-codex" aria-labelledby="tab-codex">
-          <h3 class="tab-panel-heading">Codex</h3>
-          <div class="code-block">
-            <div class="code-header">
-              <span>bash (or ~/.codex/config.toml)</span>
-              <button class="copy-btn" type="button" data-copy-target="code-codex">Copy</button>
+          <div class="tab-panel" role="tabpanel" id="panel-claude-code" aria-labelledby="tab-claude-code">
+            <h3 class="tab-panel-heading">Claude Code</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button" data-copy-target="code-claude-code">Copy</button>
+              </div>
+              <pre><code id="code-claude-code">claude mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root ./pdfs</code></pre>
             </div>
-            <pre><code id="code-codex">codex mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root ./pdfs</code></pre>
           </div>
-        </div>
 
-        <div class="tab-panel" role="tabpanel" id="panel-claude-desktop" aria-labelledby="tab-claude-desktop">
-          <h3 class="tab-panel-heading">Claude Desktop</h3>
-          <div class="code-block">
-            <div class="code-header">
-              <span>claude_desktop_config.json</span>
-              <button class="copy-btn" type="button" data-copy-target="code-claude-desktop">Copy</button>
+          <div class="tab-panel" role="tabpanel" id="panel-codex" aria-labelledby="tab-codex">
+            <h3 class="tab-panel-heading">Codex</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash (or ~/.codex/config.toml)</span>
+                <button class="copy-btn" type="button" data-copy-target="code-codex">Copy</button>
+              </div>
+              <pre><code id="code-codex">codex mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root ./pdfs</code></pre>
             </div>
-            <pre><code id="code-claude-desktop">{
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-claude-desktop" aria-labelledby="tab-claude-desktop">
+            <h3 class="tab-panel-heading">Claude Desktop</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>claude_desktop_config.json</span>
+                <button class="copy-btn" type="button" data-copy-target="code-claude-desktop">Copy</button>
+              </div>
+              <pre><code id="code-claude-desktop">{
   "mcpServers": {
     "pdf-decompiler": {
       "command": "npx",
@@ -208,17 +391,17 @@ npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 millio
     }
   }
 }</code></pre>
-          </div>
-        </div>
-
-        <div class="tab-panel" role="tabpanel" id="panel-vscode" aria-labelledby="tab-vscode">
-          <h3 class="tab-panel-heading">VS Code</h3>
-          <div class="code-block">
-            <div class="code-header">
-              <span>.vscode/mcp.json (uses "servers" and "type": "stdio")</span>
-              <button class="copy-btn" type="button" data-copy-target="code-vscode">Copy</button>
             </div>
-            <pre><code id="code-vscode">{
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-vscode" aria-labelledby="tab-vscode">
+            <h3 class="tab-panel-heading">VS Code</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>.vscode/mcp.json (uses "servers" and "type": "stdio")</span>
+                <button class="copy-btn" type="button" data-copy-target="code-vscode">Copy</button>
+              </div>
+              <pre><code id="code-vscode">{
   "servers": {
     "pdf-decompiler": {
       "type": "stdio",
@@ -227,17 +410,17 @@ npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 millio
     }
   }
 }</code></pre>
-          </div>
-        </div>
-
-        <div class="tab-panel" role="tabpanel" id="panel-cursor" aria-labelledby="tab-cursor">
-          <h3 class="tab-panel-heading">Cursor</h3>
-          <div class="code-block">
-            <div class="code-header">
-              <span>.cursor/mcp.json</span>
-              <button class="copy-btn" type="button" data-copy-target="code-cursor">Copy</button>
             </div>
-            <pre><code id="code-cursor">{
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-cursor" aria-labelledby="tab-cursor">
+            <h3 class="tab-panel-heading">Cursor</h3>
+            <div class="code-block">
+              <div class="code-header">
+                <span>.cursor/mcp.json</span>
+                <button class="copy-btn" type="button" data-copy-target="code-cursor">Copy</button>
+              </div>
+              <pre><code id="code-cursor">{
   "mcpServers": {
     "pdf-decompiler": {
       "command": "npx",
@@ -245,124 +428,181 @@ npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 millio
     }
   }
 }</code></pre>
+            </div>
           </div>
         </div>
-      </div>
-      <p class="small muted">Need Windsurf, Antigravity, <code>pdf-decompiler setup</code>, or <code>pdf-decompiler doctor</code>? See the full <a href="./mcp-setup.html">MCP Setup Guide</a>.</p>
-    </section>
 
-    <section aria-labelledby="how-it-works-heading">
-      <h2 id="how-it-works-heading">How cited retrieval, tables, and local OCR work</h2>
-      <div class="grid-3">
-        <div class="panel">
-          <h3>Bounded search &amp; bounding-box citations</h3>
-          <p><code>pdf_search</code> runs an offline inverted-index BM25, phrase, semantic, or hybrid query and returns compact citations by default (<code>pageId</code>, <code>elementId</code>, and displayed-page <code>bbox</code> in points).</p>
-          <p class="small muted">Every ID is bound to an immutable <code>extractionFingerprint</code>. Missing or uncertain pages trigger <code>search_text_coverage_incomplete</code> so agents never mistake skipped pages for absence.</p>
-        </div>
-        <div class="panel">
-          <h3>Tables with verbatim units &amp; headers</h3>
-          <p><code>pdf_get_element</code> slices rows and columns without blowing up token budgets, while attaching <code>tableContext</code>: verbatim preceding <code>title</code> and <code>units</code> notes (such as <code>(in millions)</code>), canonical headers, and a union <code>sourceBbox</code>.</p>
-          <p class="small muted">Pair <code>sourceBbox</code> with <code>pdf_render_page</code> for one-call visual proof cropping.</p>
-        </div>
-        <div class="panel">
-          <h3>Local CPU OCR (Tesseract + optional ONNX)</h3>
-          <p>Scanned or unmapped-font pages route through Tesseract CLI by default. For zero-Python PP-OCRv5 on CPU without inflating the default install (~293 MB saved), add <code>onnxruntime-node</code> and fetch SHA-256-pinned models via <code>pdf-decompiler ocr install</code>.</p>
-          <p class="small muted">Large documents defer OCR on open and allow bounded per-page OCR on demand.</p>
-        </div>
+        <p class="small">Need Windsurf, Antigravity, <code>pdf-decompiler setup</code>, or <code>pdf-decompiler doctor</code>? See the full <a href="./mcp-setup.html">MCP Setup Guide</a>.</p>
       </div>
     </section>
 
-    <section aria-labelledby="claim-gate-preview-heading">
-      <h2 id="claim-gate-preview-heading">Verifiable Claim Gate (<code>pdf_verify_claim</code>)</h2>
-      <p>
-        High-stakes workflows should not trust unverified model summaries. Before returning numbers or dates, an agent calls <code>pdf_verify_claim</code> with the claim string and 1 to 12 cited canonical <code>elementIds</code>.
-      </p>
-      <div class="grid-2">
-        <div class="panel">
-          <h3>Stage 1: Local deterministic checks (0-1 ms)</h3>
-          <p>Runs offline by default with zero API tokens. Resolves canonical elements from the active generation, checks years, matches currencies, parses accounting negatives like <code>(15.0)</code>, resolves table unit scales (exempting per-share/EPS/ratio rows), and checks derived arithmetic (sum, difference, ratio, share %, and % change).</p>
+    <section class="band band-white" aria-labelledby="benchmarks-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="benchmarks-heading">Measured benchmarks</h2>
+          <p>Evaluated on frozen repository test splits and reproducible verification harnesses.</p>
         </div>
-        <div class="panel">
-          <h3>Stage 2: Opt-in decision models &amp; HMAC proof</h3>
-          <p>When explicit remote verification is enabled, Stage 2 queries calibrated decision models such as TypeSafe AI <code>Jev</code> (or <code>gemini-decisions</code> / <code>openai-compat</code>). Every verdict returns a domain-separated HMAC-SHA256 attestation verified offline via <code>verifyAttestation()</code>, <code>pdf-decompiler gate</code>, or the included Stop Hook.</p>
+
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="metric-value">53.2%</div>
+            <p class="metric-label">Held-out olmOCR micro accuracy (vs 50.8% MuPDF baseline)</p>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value">12/12</div>
+            <p class="metric-label">Claim Gate precision and recall across adversarial traps</p>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value">0</div>
+            <p class="metric-label">AGPL or GPL dependencies in extraction or rendering</p>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value">30.6 MB</div>
+            <p class="metric-label">Desktop bundle footprint (pure CPU, no native bloat)</p>
+          </div>
         </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Evaluation</th>
+                <th>PDF Decompiler v4.0.1</th>
+                <th>v3.3 MuPDF Baseline</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Blind held-out olmOCR split (90 PDFs, 421 checks)</td>
+                <td><span class="badge-pass">53.2% micro</span></td>
+                <td>50.8% micro</td>
+                <td>+2.4 pp overall; multi-column 62.7% vs 57.1% (+5.6 pp); tables 56.7% vs 54.8% (+1.9 pp).</td>
+              </tr>
+              <tr>
+                <td>Claim Gate suite (4 positive controls, 8 traps)</td>
+                <td><span class="badge-pass">12 / 12 (100%)</span></td>
+                <td>Not included</td>
+                <td>5 of 8 traps short-circuited locally in 0 to 1 ms (0 API tokens); 3 semantic traps resolved via Stage 2 <code>jev-1.14.0</code>.</td>
+              </tr>
+              <tr>
+                <td>License and runtime footprint</td>
+                <td><span class="badge-pass">Apache-2.0 (30.6 MB)</span></td>
+                <td>AGPL core</td>
+                <td>Chromium PDFium WASM + PDF.js on Node.js 22 / 24 CPU; optional ONNX PP-OCRv5 keeps ~293 MB out of default install.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="small muted">
+          Inspect methodology and reproduction scripts in
+          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/EXTRACTION-BASELINE.md">Extraction Baseline</a>,
+          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/VERIFICATION-BENCHMARK.md">Verification Benchmark</a>, and
+          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/BENCHMARKING.md">Benchmarking Rules</a>.
+        </p>
       </div>
-      <p style="margin-top: 14px;"><a href="./claim-gate.html">Read the Claim Gate architecture and attestation spec</a></p>
     </section>
 
-    <section aria-labelledby="benchmarks-heading">
-      <h2 id="benchmarks-heading">Measured benchmarks</h2>
-      <p>Numbers below come from frozen repository evaluation runs rather than synthetic marketing claims.</p>
+    <section class="band band-slate" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="faq-heading">Frequently asked questions</h2>
+        </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Suite</th>
-              <th>Comparison / Scope</th>
-              <th class="num">Result</th>
-              <th>Notes</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Blind held-out olmOCR split</td>
-              <td>90 PDFs, 421 checks (v4.0 PDFium + PDF.js rev 41 vs v3.3 MuPDF rev 39)</td>
-              <td class="num"><strong>50.8% -&gt; 53.2%</strong></td>
-              <td>Overall micro accuracy (+2.4 pp); multi-column 57.1% -&gt; 62.7% (+5.6 pp); tables 54.8% -&gt; 56.7% (+1.9 pp).</td>
-            </tr>
-            <tr>
-              <td>Claim Gate precision / recall suite</td>
-              <td>12 controlled cases (4 positive controls, 8 adversarial traps)</td>
-              <td class="num"><span class="badge-pass">12 / 12</span></td>
-              <td>100% precision and recall with Stage 1 + Stage 2 (<code>jev-1.14.0</code>). 5 of 8 traps short-circuited locally in 0-1 ms with 0 API tokens.</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="faq-grid">
+          <article class="faq-card">
+            <h3>How does PDF Decompiler prevent PDF number hallucinations?</h3>
+            <p>Every search hit and page read attaches canonical element IDs, displayed-page bounding boxes, and verbatim table context (title, headers, and unit notes like <code>(in millions)</code>). Agents can verify draft claims through <code>pdf_verify_claim</code>, which runs deterministic Stage 1 math, unit, year, and sign checks locally and emits an HMAC-SHA256 signed attestation that a stop hook or CI gate can enforce before output reaches a user.</p>
+          </article>
+
+          <article class="faq-card">
+            <h3>Does PDF Decompiler send my PDFs to the cloud?</h3>
+            <p>No. Extraction, indexing, search, rendering, OCR, and Stage 1 claim verification run locally on CPU. Filesystem access is deny-by-default unless you specify <code>--allow-root</code>, HTTPS fetches use DNS-pinned SSRF guards and require explicit opt-in, and Stage 2 remote verification stays disabled unless explicitly requested.</p>
+          </article>
+
+          <article class="faq-card">
+            <h3>How is PDF Decompiler different from pypdf or PyMuPDF?</h3>
+            <p>pypdf and PyMuPDF are parsing libraries rather than bounded MCP retrieval servers, and PyMuPDF's core engine carries AGPL licensing unless you buy a commercial license. PDF Decompiler is 100% Apache-2.0 (PDFium WASM + PDF.js), ships token-budgeted MCP tools with generation-bound citations and visual proof crops, includes the Claim Gate, and improved blind held-out olmOCR micro accuracy over MuPDF from 50.8% to 53.2%.</p>
+          </article>
+
+          <article class="faq-card">
+            <h3>Does it support scanned PDFs and OCR?</h3>
+            <p>Yes. Pages with scanned images or unmapped fonts automatically trigger local OCR via Tesseract CLI by default. You can also opt into pure-Node CPU PP-OCRv5 by installing <code>onnxruntime-node</code> and running <code>npx -y pdf-decompiler ocr install</code>.</p>
+          </article>
+
+          <article class="faq-card">
+            <h3>Which MCP clients are supported?</h3>
+            <p>Any standard stdio MCP client works with the 10-tool server (schema version <code>4.0.0</code>), including Claude Code, Claude Desktop, OpenAI Codex, VS Code, Cursor, Windsurf, and Antigravity. Run <code>npx -y pdf-decompiler setup --client &lt;name&gt;</code> or check the <a href="./mcp-setup.html">MCP Setup Guide</a>.</p>
+          </article>
+        </div>
       </div>
-      <p class="small muted">Reproduce locally with <code>npm run benchmark</code>, <code>npm run evaluation:verify</code>, and <code>test/verify-jev-live.test.mjs</code> (detailed in <code>docs/VERIFICATION-BENCHMARK.md</code>).</p>
     </section>
 
-    <section aria-labelledby="faq-heading">
-      <h2 id="faq-heading">Frequently asked questions</h2>
-
-      <div class="faq-item">
-        <h3>How does PDF Decompiler prevent PDF number hallucinations?</h3>
-        <p>Every search hit and page read attaches canonical element IDs, displayed-page bounding boxes, and verbatim table context (title, headers, and unit notes like <code>(in millions)</code>). Agents can verify draft claims through <code>pdf_verify_claim</code>, which runs deterministic Stage 1 math/unit/year/sign checks locally and emits an HMAC-SHA256 signed attestation that a harness hook or CI gate can enforce before output reaches a user.</p>
-      </div>
-
-      <div class="faq-item">
-        <h3>Does PDF Decompiler send my PDFs to the cloud?</h3>
-        <p>No. Extraction, indexing, search, rendering, OCR, and Stage 1 claim verification run locally on CPU. Filesystem access is deny-by-default unless you specify <code>--allow-root</code>, HTTPS fetches use DNS-pinned SSRF guards and require explicit opt-in, and Stage 2 remote verification stays disabled unless explicitly requested.</p>
-      </div>
-
-      <div class="faq-item">
-        <h3>How is PDF Decompiler different from pypdf or PyMuPDF?</h3>
-        <p>pypdf and PyMuPDF are parsing libraries rather than bounded MCP retrieval servers, and PyMuPDF's core engine carries AGPL licensing unless you buy a commercial license. PDF Decompiler is 100% Apache-2.0 (PDFium WASM + PDF.js), ships token-budgeted MCP tools with generation-bound citations and visual proof crops, includes the Claim Gate, and improved blind held-out olmOCR micro accuracy over MuPDF from 50.8% to 53.2%.</p>
-      </div>
-
-      <div class="faq-item">
-        <h3>Does it support scanned PDFs and OCR?</h3>
-        <p>Yes. Pages with scanned images or unmapped fonts automatically trigger local OCR via Tesseract CLI by default. You can also opt into pure-Node CPU PP-OCRv5 by installing <code>onnxruntime-node</code> and running <code>npx -y pdf-decompiler ocr install</code>.</p>
-      </div>
-
-      <div class="faq-item">
-        <h3>Which MCP clients are supported?</h3>
-        <p>Any standard stdio MCP client works with the 10-tool server (schema version <code>4.0.0</code>), including Claude Code, Claude Desktop, OpenAI Codex, VS Code, Cursor, Windsurf, and Antigravity. Run <code>npx -y pdf-decompiler setup --client &lt;name&gt;</code> or check the <a href="./mcp-setup.html">MCP Setup Guide</a>.</p>
+    <section class="band band-white" aria-labelledby="cta-heading">
+      <div class="container cta-band-inner">
+        <div class="cta-band-copy">
+          <h2 id="cta-heading">Ready to give your agents reliable PDF citations?</h2>
+          <p>Connect the 10-tool stdio MCP server to your workspace or inspect the Apache-2.0 source code directly on GitHub.</p>
+        </div>
+        <div class="cta-band-actions">
+          <a class="btn btn-primary" href="./mcp-setup.html">MCP Setup Guide</a>
+          <a class="btn" href="https://github.com/noobieisgod/pdf-decompiler-mcp">Read the Source on GitHub</a>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="footer-inner">
-      <span>PDF Decompiler v4.0.1 · Apache-2.0 License</span>
-      <div class="footer-links">
-        <a href="./">Overview</a>
-        <a href="./mcp-setup.html">MCP Setup</a>
-        <a href="./claim-gate.html">Claim Gate</a>
-        <a href="./llms.txt">llms.txt</a>
-        <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
-        <a href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="footer-brand" href="./">
+            <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+              <rect x="3" y="2.5" width="13" height="16" rx="2" stroke="#60a5fa" stroke-width="2" />
+              <path d="M8 6.5h4M8 10h4M8 13.5h2.5" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M16.5 7.5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1" stroke="#cbd5e1" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <span>PDF Decompiler</span>
+          </a>
+          <p class="footer-summary">Local-first PDF evidence, cited retrieval, and verifiable claim gate for AI agents on Node.js 22 and 24.</p>
+          <p class="small">Apache-2.0 License, version 4.0.1</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Product</h4>
+          <ul>
+            <li><a href="./">Overview</a></li>
+            <li><a href="./mcp-setup.html">MCP Setup</a></li>
+            <li><a href="./claim-gate.html">Claim Gate</a></li>
+            <li><a href="#quickstart">Quickstart</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/TOOLS.md">Tool Reference</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/CLIENT-COMPATIBILITY.md">Client Compatibility</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/VERIFICATION-BENCHMARK.md">Verification Benchmark</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Links</h4>
+          <ul>
+            <li><a href="./llms.txt">llms.txt</a></li>
+            <li><a href="./sitemap.xml">sitemap.xml</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a></li>
+            <li><a href="https://www.npmjs.com/package/pdf-decompiler">npm</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>PDF Decompiler v4.0.1 (Apache-2.0)</span>
+        <span>Built for local CPU execution on Windows, macOS, and Linux</span>
       </div>
     </div>
   </footer>

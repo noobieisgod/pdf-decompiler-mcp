@@ -44,8 +44,12 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="./">
+        <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+          <rect x="3" y="2.5" width="13" height="16" rx="2" stroke="#2563eb" stroke-width="2" />
+          <path d="M8 6.5h4M8 10h4M8 13.5h2.5" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M16.5 7.5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1" stroke="#0a2540" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
         <span>PDF Decompiler</span>
-        <span class="brand-version">v4.0.1</span>
       </a>
       <nav class="site-nav" aria-label="Primary navigation">
         <a href="./">Overview</a>
@@ -53,122 +57,135 @@
         <a href="./claim-gate.html" aria-current="page">Claim Gate</a>
         <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
         <a href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
+        <a class="nav-cta" href="./#quickstart">Get Started</a>
       </nav>
     </div>
   </header>
 
-  <main class="container">
-    <section aria-labelledby="cg-title">
-      <span class="eyebrow">pdf_verify_claim · Stage 1 + Stage 2 · HMAC-SHA256</span>
-      <h1 id="cg-title">Verifiable Claim Gate</h1>
-      <p class="lead">
-        Citations alone do not stop an LLM from misreading <code>(in thousands)</code> as millions, flipping an accounting loss <code>(15.0)</code> into a profit, or quoting FY2023 numbers under an FY2025 label. <code>pdf_verify_claim</code> gates claims against 1 to 12 canonical <code>elementIds</code> and emits a signed attestation that external harnesses can enforce before output reaches a user.
-      </p>
+  <main>
+    <section class="band-page-header" aria-labelledby="cg-title">
+      <div class="container">
+        <h1 id="cg-title">Verifiable Claim Gate</h1>
+        <p class="lead">
+          Citations alone do not stop an LLM from misreading <code>(in thousands)</code> as millions, flipping an accounting loss <code>(15.0)</code> into a profit, or quoting FY2023 numbers under an FY2025 label. <code>pdf_verify_claim</code> gates claims against 1 to 12 canonical <code>elementIds</code> and emits a signed HMAC-SHA256 attestation that external harnesses can enforce before output reaches a user.
+        </p>
 
-      <div class="code-block">
-        <div class="code-header">
-          <span>CLI quick check (offline deterministic by default)</span>
-          <button class="copy-btn" type="button" data-copy-target="cg-cli-example">Copy</button>
-        </div>
-        <pre><code id="cg-cli-example">npx -y pdf-decompiler verify report.pdf \
+        <div class="code-block">
+          <div class="code-header">
+            <span>CLI quick check (offline deterministic by default)</span>
+            <button class="copy-btn" type="button" data-copy-target="cg-cli-example">Copy</button>
+          </div>
+          <pre><code id="cg-cli-example">npx -y pdf-decompiler verify report.pdf \
   --claim "FY2025 consolidated revenue was $42.5 million" \
   --elements table:12:1 \
   --provider auto</code></pre>
-      </div>
-    </section>
-
-    <section aria-labelledby="stage1-heading">
-      <h2 id="stage1-heading">Stage 1: Local deterministic gate (0-1 ms, offline)</h2>
-      <p>
-        Stage 1 runs in-process on CPU with zero API tokens and zero network calls. Before checking numbers, it resolves every cited <code>elementId</code> against the exact <code>documentId</code> and <code>extractionFingerprint</code>. Missing, stale, or cross-generation IDs fail immediately with <code>stale_reference</code>.
-      </p>
-
-      <div class="grid-2">
-        <div class="panel">
-          <h3>Table unit scaling &amp; EPS exemption</h3>
-          <p><code>detectSourceScale()</code> inspects <code>tableContext.units</code>, table titles, headers, and body lines for notes such as <code>(in thousands)</code>, <code>(in millions)</code>, or <code>(in billions)</code>.</p>
-          <p class="small muted">Rows matching per-share, EPS, diluted/basic share metrics, ratios, or margins are automatically exempted from multiplying by the table scale so per-share figures like <code>$2.14</code> are never inflated to millions.</p>
-        </div>
-        <div class="panel">
-          <h3>Accounting negatives &amp; currencies</h3>
-          <p>Parenthesized figures like <code>(15.0)</code> or <code>($42.5 million)</code> parse as negative values. Claiming <code>+$15.0 million</code> triggers <code>sign_mismatch</code>, while explicit loss cues (<code>loss</code>, <code>deficit</code>, <code>decline</code>, <code>outflow</code>) match negative source quantities accurately.</p>
-          <p class="small muted">Currency prefixes (<code>$</code>/<code>USD</code>, <code>EUR</code>, <code>GBP</code>, <code>JPY</code>) are normalized and checked for cross-currency contradictions.</p>
-        </div>
-        <div class="panel">
-          <h3>Temporal grounding &amp; negation polarity</h3>
-          <p><code>extractYears()</code> filters out currency/unit numbers and verifies that years referenced in the claim (such as <code>FY2025</code> or <code>2026</code>) exist in the cited source. Negation cues around shared entities catch affirmative/negative reversals.</p>
-        </div>
-        <div class="panel">
-          <h3>Derived arithmetic verification</h3>
-          <p>When a claim quantity is not verbatim in the table, Stage 1 checks pairwise derived relations across source numbers: <code>sum</code>, <code>difference</code>, <code>ratio</code>, <code>share_percent</code>, and <code>pct_change</code>.</p>
-          <p class="small muted">Hard contradictions short-circuit as <code>contradicted</code> in ~0-1 ms without calling Stage 2.</p>
         </div>
       </div>
     </section>
 
-    <section aria-labelledby="stage2-heading">
-      <h2 id="stage2-heading">Stage 2: Opt-in semantic decision models</h2>
-      <p>
-        Arithmetic and unit checks cannot tell whether an agent cited the <em>Cloud Services</em> segment row while claiming <em>Consolidated</em> revenue, or swapped two entities in prose. Stage 2 evaluates semantic alignment when explicitly enabled.
-      </p>
+    <section class="band band-white" aria-labelledby="stage1-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="stage1-heading">Stage 1: Local deterministic gate (0 to 1 ms, offline)</h2>
+          <p>
+            Stage 1 runs in-process on CPU with zero API tokens and zero network calls. Before checking numbers, it resolves every cited <code>elementId</code> against the exact <code>documentId</code> and <code>extractionFingerprint</code>. Missing, stale, or cross-generation IDs fail immediately with <code>stale_reference</code>.
+          </p>
+        </div>
 
-      <div class="callout callout-blue">
-        <strong>Privacy by default:</strong> <code>provider: "auto"</code> stays strictly offline deterministic even if API keys exist in the environment. Remote Stage 2 inference runs only when <code>PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1</code> (or <code>--allow-remote-verify</code>) is set, or when a remote <code>provider</code> is explicitly passed.
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Provider value</th>
-              <th>Env key</th>
-              <th>Behavior</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><code>"auto"</code> (default)</td>
-              <td>None required</td>
-              <td>Runs Stage 1 locally. Upgrades to Stage 2 only if <code>PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1</code> (or <code>--allow-remote-verify</code>) is set and a key is present.</td>
-            </tr>
-            <tr>
-              <td><code>"deterministic"</code></td>
-              <td>None</td>
-              <td>Strictly Stage 1 local checks; never sends data off-machine.</td>
-            </tr>
-            <tr>
-              <td><code>"jev"</code></td>
-              <td><code>TYPESAFE_API_KEY</code></td>
-              <td>TypeSafe AI <code>Jev</code> (<code>jev-latest</code>) evaluating 4 parallel calibrated <code>noul</code> probabilities (<code>claim_supported</code>, <code>source_contradicts</code>, <code>unit_and_period_accurate</code>, <code>scope_accurate</code>) in ~153-209 ms.</td>
-            </tr>
-            <tr>
-              <td><code>"gemini-decisions"</code></td>
-              <td><code>GEMINI_API_KEY</code></td>
-              <td>Pluggable Gemini decision adapter for Stage 2 semantic scoring.</td>
-            </tr>
-            <tr>
-              <td><code>"openai-compat"</code></td>
-              <td><code>OPENAI_API_KEY</code></td>
-              <td>OpenAI-compatible endpoint adapter for custom or self-hosted decision models.</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="grid-2">
+          <div class="panel">
+            <h3>Table unit scaling &amp; EPS exemption</h3>
+            <p><code>detectSourceScale()</code> inspects <code>tableContext.units</code>, table titles, headers, and body lines for notes such as <code>(in thousands)</code>, <code>(in millions)</code>, or <code>(in billions)</code>.</p>
+            <p class="small muted">Rows matching per-share, EPS, diluted/basic share metrics, ratios, or margins are automatically exempted from multiplying by the table scale so per-share figures like <code>$2.14</code> are never inflated to millions.</p>
+          </div>
+          <div class="panel">
+            <h3>Accounting negatives &amp; currencies</h3>
+            <p>Parenthesized figures like <code>(15.0)</code> or <code>($42.5 million)</code> parse as negative values. Claiming <code>+$15.0 million</code> triggers <code>sign_mismatch</code>, while explicit loss cues (<code>loss</code>, <code>deficit</code>, <code>decline</code>, <code>outflow</code>) match negative source quantities accurately.</p>
+            <p class="small muted">Currency prefixes (<code>$</code>/<code>USD</code>, <code>EUR</code>, <code>GBP</code>, <code>JPY</code>) are normalized and checked for cross-currency contradictions.</p>
+          </div>
+          <div class="panel">
+            <h3>Temporal grounding &amp; negation polarity</h3>
+            <p><code>extractYears()</code> filters out currency and unit numbers and verifies that years referenced in the claim (such as <code>FY2025</code> or <code>2026</code>) exist in the cited source. Negation cues around shared entities catch affirmative/negative reversals.</p>
+          </div>
+          <div class="panel">
+            <h3>Derived arithmetic verification</h3>
+            <p>When a claim quantity is not verbatim in the table, Stage 1 checks pairwise derived relations across source numbers: <code>sum</code>, <code>difference</code>, <code>ratio</code>, <code>share_percent</code>, and <code>pct_change</code>.</p>
+            <p class="small muted">Hard contradictions short-circuit as <code>contradicted</code> in 0 to 1 ms without calling Stage 2.</p>
+          </div>
+        </div>
       </div>
     </section>
 
-    <section aria-labelledby="attestation-heading">
-      <h2 id="attestation-heading">Cryptographic attestation, Stop Hook, and CLI gate</h2>
-      <p>
-        Every <code>pdf_verify_claim</code> result includes a domain-separated HMAC-SHA256 <code>attestation</code> object binding <code>claimSha256</code>, <code>verdict</code> (<code>"supported"</code>, <code>"unsubstantiated"</code>, or <code>"contradicted"</code>), <code>documentId</code>, <code>extractionFingerprint</code>, <code>elementIds</code>, <code>sourceDigests</code>, <code>keyId</code>, and <code>issuedAt</code>.
-      </p>
-
-      <h3>1. Verify programmatically with <code>pdf-decompiler/verify</code></h3>
-      <div class="code-block">
-        <div class="code-header">
-          <span>JavaScript (Node 22 / 24)</span>
-          <button class="copy-btn" type="button" data-copy-target="cg-js-verify">Copy</button>
+    <section class="band band-slate" aria-labelledby="stage2-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="stage2-heading">Stage 2: Opt-in semantic decision models</h2>
+          <p>
+            Arithmetic and unit checks cannot tell whether an agent cited the <em>Cloud Services</em> segment row while claiming <em>Consolidated</em> revenue, or swapped two entities in prose. Stage 2 evaluates semantic alignment when explicitly enabled.
+          </p>
         </div>
-        <pre><code id="cg-js-verify">import { verifyAttestation } from 'pdf-decompiler/verify';
+
+        <div class="callout">
+          <strong>Privacy by default:</strong> <code>provider: "auto"</code> stays strictly offline deterministic even if API keys exist in the environment. Remote Stage 2 inference runs only when <code>PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1</code> (or <code>--allow-remote-verify</code>) is set, or when a remote <code>provider</code> is explicitly passed.
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Provider value</th>
+                <th>Env key</th>
+                <th>Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>"auto"</code> (default)</td>
+                <td>None required</td>
+                <td>Runs Stage 1 locally. Upgrades to Stage 2 only if <code>PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1</code> (or <code>--allow-remote-verify</code>) is set and a key is present.</td>
+              </tr>
+              <tr>
+                <td><code>"deterministic"</code></td>
+                <td>None</td>
+                <td>Strictly Stage 1 local checks; never sends data off-machine.</td>
+              </tr>
+              <tr>
+                <td><code>"jev"</code></td>
+                <td><code>TYPESAFE_API_KEY</code></td>
+                <td>TypeSafe AI <code>Jev</code> (<code>jev-latest</code>) evaluating 4 parallel calibrated <code>noul</code> probabilities (<code>claim_supported</code>, <code>source_contradicts</code>, <code>unit_and_period_accurate</code>, <code>scope_accurate</code>) in ~153 to 209 ms.</td>
+              </tr>
+              <tr>
+                <td><code>"gemini-decisions"</code></td>
+                <td><code>GEMINI_API_KEY</code></td>
+                <td>Pluggable Gemini decision adapter for Stage 2 semantic scoring.</td>
+              </tr>
+              <tr>
+                <td><code>"openai-compat"</code></td>
+                <td><code>OPENAI_API_KEY</code></td>
+                <td>OpenAI-compatible endpoint adapter for custom or self-hosted decision models.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-white" aria-labelledby="attestation-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="attestation-heading">Cryptographic attestation, Stop Hook, and CLI gate</h2>
+          <p>
+            Every <code>pdf_verify_claim</code> result includes a domain-separated HMAC-SHA256 <code>attestation</code> object binding <code>claimSha256</code>, <code>verdict</code> (<code>"supported"</code>, <code>"unsubstantiated"</code>, or <code>"contradicted"</code>), <code>documentId</code>, <code>extractionFingerprint</code>, <code>elementIds</code>, <code>sourceDigests</code>, <code>keyId</code>, and <code>issuedAt</code>.
+          </p>
+        </div>
+
+        <h3>1. Verify programmatically with <code>pdf-decompiler/verify</code></h3>
+        <div class="code-block">
+          <div class="code-header">
+            <span>JavaScript (Node 22 / 24)</span>
+            <button class="copy-btn" type="button" data-copy-target="cg-js-verify">Copy</button>
+          </div>
+          <pre><code id="cg-js-verify">import { verifyAttestation } from 'pdf-decompiler/verify';
 
 const check = verifyAttestation(result.attestation, process.env.PDF_DECOMPILER_ATTESTATION_KEY, {
   requireSupported: true,
@@ -179,76 +196,122 @@ const check = verifyAttestation(result.attestation, process.env.PDF_DECOMPILER_A
 if (!check.valid) {
   throw new Error(`Claim rejected: ${check.reason}`);
 }</code></pre>
-      </div>
-
-      <h3>2. Enforce in agent harnesses with the Stop Hook</h3>
-      <p>
-        Pair <code>examples/hooks/verify-claims-hook.mjs</code> with Claude Code, Codex, or Cursor stop hooks. When <code>PDF_DECOMPILER_REQUIRE_ATTESTATION=1</code> is set, any response containing PDF citations (<code>block:P:E</code>, <code>table:P:E</code>, <code>page:N</code>, <code>doc_...</code>) without a valid, claim-matched, <code>supported</code> HMAC attestation fails closed (exit code <code>2</code>), forcing the agent to verify or retract the claim.
-      </p>
-
-      <h3>3. Enforce in shell scripts or CI with <code>pdf-decompiler gate</code></h3>
-      <div class="code-block">
-        <div class="code-header">
-          <span>bash</span>
-          <button class="copy-btn" type="button" data-copy-target="cg-gate-cli">Copy</button>
         </div>
-        <pre><code id="cg-gate-cli">PDF_DECOMPILER_ATTESTATION_KEY="$YOUR_SECRET" \
+
+        <h3>2. Enforce in agent harnesses with the Stop Hook</h3>
+        <p>
+          Pair <code>examples/hooks/verify-claims-hook.mjs</code> with Claude Code, Codex, or Cursor stop hooks. When <code>PDF_DECOMPILER_REQUIRE_ATTESTATION=1</code> is set, any response containing PDF citations (<code>block:P:E</code>, <code>table:P:E</code>, <code>page:N</code>, <code>doc_...</code>) without a valid, claim-matched, <code>supported</code> HMAC attestation fails closed (exit code <code>2</code>), forcing the agent to verify or retract the claim.
+        </p>
+
+        <h3>3. Enforce in shell scripts or CI with <code>pdf-decompiler gate</code></h3>
+        <div class="code-block">
+          <div class="code-header">
+            <span>bash</span>
+            <button class="copy-btn" type="button" data-copy-target="cg-gate-cli">Copy</button>
+          </div>
+          <pre><code id="cg-gate-cli">PDF_DECOMPILER_ATTESTATION_KEY="$YOUR_SECRET" \
 npx -y pdf-decompiler gate \
   --input verification-result.json \
   --claim "FY2025 consolidated revenue was $42.5 million" \
   --max-age-ms 3600000</code></pre>
+        </div>
+        <p class="small muted"><code>gate</code> exits with status <code>0</code> only when all attestations are valid, unexpired, claim-matched, and <code>verdict === "supported"</code>; otherwise it prints diagnostics and exits with <code>2</code>.</p>
       </div>
-      <p class="small muted"><code>gate</code> exits with status <code>0</code> only when all attestations are valid, unexpired, claim-matched, and <code>verdict === "supported"</code>; otherwise it prints diagnostics and exits with <code>2</code>.</p>
     </section>
 
-    <section aria-labelledby="benchmark-heading">
-      <h2 id="benchmark-heading">Controlled 12-case Claim Gate benchmark</h2>
-      <p>Evaluated across 4 positive controls and 8 adversarial traps (<code>docs/VERIFICATION-BENCHMARK.md</code>). Result: <code>12 / 12</code> (100% precision and recall, 0 false accepts).</p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Category</th>
-              <th>Traps tested</th>
-              <th>Stage resolved</th>
-              <th class="num">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Positive controls (4 cases)</td>
-              <td>Exact revenue + year, <code>(in millions)</code> table scale, accounting <code>(15.0)</code> loss, derived 25% growth</td>
-              <td>Stage 1 + Stage 2 (<code>jev-1.14.0</code>)</td>
-              <td class="num"><span class="badge-pass">4 / 4 PASS</span></td>
-            </tr>
-            <tr>
-              <td>Local short-circuits (5 cases)</td>
-              <td>Wrong year, wrong unit (billions vs millions, thousands vs millions), sign flip (<code>+$15M</code> vs <code>(15.0)</code>), invented 2026 forecast</td>
-              <td>Stage 1 deterministic (0-1 ms, 0 tokens)</td>
-              <td class="num"><span class="badge-pass">5 / 5 PASS</span></td>
-            </tr>
-            <tr>
-              <td>Semantic traps (3 cases)</td>
-              <td>Segment cited as consolidated, miscomputed ratio (50% vs 25%), swapped entity (Enterprise vs Cloud Services)</td>
-              <td>Stage 2 (<code>jev-1.14.0</code>, 156-157 ms)</td>
-              <td class="num"><span class="badge-pass">3 / 3 PASS</span></td>
-            </tr>
-          </tbody>
-        </table>
+    <section class="band band-slate" aria-labelledby="benchmark-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="benchmark-heading">Controlled 12-case Claim Gate benchmark</h2>
+          <p>Evaluated across 4 positive controls and 8 adversarial traps (<code>docs/VERIFICATION-BENCHMARK.md</code>). Result: <code>12 / 12</code> (100% precision and recall, 0 false accepts).</p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Traps tested</th>
+                <th>Stage resolved</th>
+                <th class="num">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Positive controls (4 cases)</td>
+                <td>Exact revenue + year, <code>(in millions)</code> table scale, accounting <code>(15.0)</code> loss, derived 25% growth</td>
+                <td>Stage 1 + Stage 2 (<code>jev-1.14.0</code>)</td>
+                <td class="num"><span class="badge-pass">4 / 4 PASS</span></td>
+              </tr>
+              <tr>
+                <td>Local short-circuits (5 cases)</td>
+                <td>Wrong year, wrong unit (billions vs millions, thousands vs millions), sign flip (<code>+$15M</code> vs <code>(15.0)</code>), invented 2026 forecast</td>
+                <td>Stage 1 deterministic (0 to 1 ms, 0 tokens)</td>
+                <td class="num"><span class="badge-pass">5 / 5 PASS</span></td>
+              </tr>
+              <tr>
+                <td>Semantic traps (3 cases)</td>
+                <td>Segment cited as consolidated, miscomputed ratio (50% vs 25%), swapped entity (Enterprise vs Cloud Services)</td>
+                <td>Stage 2 (<code>jev-1.14.0</code>, 156 to 157 ms)</td>
+                <td class="num"><span class="badge-pass">3 / 3 PASS</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="footer-inner">
-      <span>PDF Decompiler v4.0.1 · Apache-2.0 License</span>
-      <div class="footer-links">
-        <a href="./">Overview</a>
-        <a href="./mcp-setup.html">MCP Setup</a>
-        <a href="./claim-gate.html">Claim Gate</a>
-        <a href="./llms.txt">llms.txt</a>
-        <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
-        <a href="https://www.npmjs.com/package/pdf-decompiler">npm</a>
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a class="footer-brand" href="./">
+            <svg class="brand-mark" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+              <rect x="3" y="2.5" width="13" height="16" rx="2" stroke="#60a5fa" stroke-width="2" />
+              <path d="M8 6.5h4M8 10h4M8 13.5h2.5" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M16.5 7.5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-1" stroke="#cbd5e1" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <span>PDF Decompiler</span>
+          </a>
+          <p class="footer-summary">Local-first PDF evidence, cited retrieval, and verifiable claim gate for AI agents on Node.js 22 and 24.</p>
+          <p class="small">Apache-2.0 License, version 4.0.1</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Product</h4>
+          <ul>
+            <li><a href="./">Overview</a></li>
+            <li><a href="./mcp-setup.html">MCP Setup</a></li>
+            <li><a href="./claim-gate.html">Claim Gate</a></li>
+            <li><a href="./#quickstart">Quickstart</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/TOOLS.md">Tool Reference</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/CLIENT-COMPATIBILITY.md">Client Compatibility</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/VERIFICATION-BENCHMARK.md">Verification Benchmark</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Links</h4>
+          <ul>
+            <li><a href="./llms.txt">llms.txt</a></li>
+            <li><a href="./sitemap.xml">sitemap.xml</a></li>
+            <li><a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a></li>
+            <li><a href="https://www.npmjs.com/package/pdf-decompiler">npm</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>PDF Decompiler v4.0.1 (Apache-2.0)</span>
+        <span>Built for local CPU execution on Windows, macOS, and Linux</span>
       </div>
     </div>
   </footer>
