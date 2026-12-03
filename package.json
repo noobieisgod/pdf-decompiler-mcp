@@ -3,28 +3,38 @@
     "version": "4.0.1",
     "private": false,
     "type": "module",
-    "description": "Apache-2.0 local-first PDF evidence, retrieval, and verifiable claim-gate engine (CLI + Agent Skill + MCP)",
+    "description": "Local-first PDF CLI and MCP server for AI agents: cited search, table extraction, OCR, visual crops, and claim verification.",
     "license": "Apache-2.0",
     "author": "Eric Lee (noobieisgod)",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/noobieisgod/PDF-Decompiler-MCP.git"
+        "url": "git+https://github.com/noobieisgod/pdf-decompiler-mcp.git"
     },
-    "homepage": "https://github.com/noobieisgod/PDF-Decompiler-MCP#readme",
+    "homepage": "https://noobieisgod.github.io/pdf-decompiler-mcp/",
     "bugs": {
-        "url": "https://github.com/noobieisgod/PDF-Decompiler-MCP/issues"
+        "url": "https://github.com/noobieisgod/pdf-decompiler-mcp/issues"
     },
     "keywords": [
         "pdf",
         "mcp",
+        "mcp-server",
+        "model-context-protocol",
         "cli",
-        "agent-skill",
-        "verification",
-        "hallucination",
-        "retrieval",
+        "ai-agents",
+        "claude-code",
+        "codex",
+        "pdf-parser",
+        "pdf-search",
+        "table-extraction",
         "ocr",
         "pdfium",
-        "local-first"
+        "citations",
+        "rag",
+        "fact-checking",
+        "hallucination-detection",
+        "agent-skill",
+        "local-first",
+        "bm25"
     ],
     "exports": {
         ".": "./src/index.mjs",

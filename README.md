@@ -1,39 +1,51 @@
-# PDF Decompiler (`pdf-decompiler`)
+# PDF Decompiler
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![npm](https://img.shields.io/npm/v/pdf-decompiler.svg)](https://www.npmjs.com/package/pdf-decompiler)
 [![Node.js](https://img.shields.io/badge/Node.js-22%20%7C%2024-green.svg)](package.json)
+[![Docs](https://img.shields.io/badge/Docs-Website-slate.svg)](https://noobieisgod.github.io/pdf-decompiler-mcp/)
 
-**Apache-2.0, local-first PDF evidence, cited retrieval, and verifiable claim-gate engine for AI agents — shipping as a CLI, Agent Skill, and MCP Server from one package.**
+PDF Decompiler is a local-first PDF CLI, MCP server, and Agent Skill for AI agents (Claude Code, Codex, Claude Desktop, Cursor, Windsurf, VS Code, and Antigravity). It gives agents cited BM25 and hybrid search, table extraction that keeps units and headers intact, cropped page renders, local OCR, and optional claim verification. Everything runs locally on CPU under an Apache-2.0 license.
 
-> **Why PDF Decompiler?** Dumping a 100-page financial filing or technical manual into an LLM burns tens of thousands of tokens, scrambles multi-column layouts, drops table unit headers (`(in millions)` vs `(in thousands)`), and lets agents hallucinate numbers silently.
-> **PDF Decompiler** extracts bounded, coordinate-cited text, tables (with verbatim titles, units & headers), and crisp visual crops locally on CPU — and verifies agent claims with **Stage 1 local deterministic math/unit/year checks** + **Stage 2 opt-in decision models (TypeSafe AI `Jev`)** returning **HMAC-SHA256 signed attestations**.
+![PDF Decompiler walkthrough](docs/assets/demo-walkthrough.gif)
 
----
+![Cropped visual proof showing table unit headers and year columns](docs/assets/demo-crop-proof.png)
+*Cropping the exact table region lets an agent inspect `(in millions)` vs `(in thousands)` unit notes, negative parentheses, and aligned year columns that flat text extraction often detaches.*
 
-## Quick Start (30 Seconds)
+## Why this exists
 
-### 1. CLI (`npx -y pdf-decompiler`)
+Dumping a 100-page 10-K filing or hardware manual into an LLM context window is expensive and brittle. Plain `pdftotext`-style dumps burn tens of thousands of tokens, scramble two-column prose into interleaved sentences, and strip the small `(in thousands)` note sitting three lines above a financial table. Once a number loses its column header or scale factor, the model guesses, and usually sounds confident while doing it.
+
+Instead of feeding whole PDFs into prompts, PDF Decompiler indexes pages locally, returns compact element citations (`documentId`, `extractionFingerprint`, `elementId`, page number, and bounding box), and lets the agent pull only the paragraphs, table slices, or cropped PNGs it actually needs.
+
+## Quick start
+
+### CLI
+
+Try the CLI directly with `npx` on the bundled sample report:
 
 ```bash
-# Inspect structure, outline, and table counts
+# Inspect structure, outline, and element counts
 npx -y pdf-decompiler inspect evaluation/samples/sample-annual-report.pdf
 
 # Cited BM25 search (compact page-level hits)
 npx -y pdf-decompiler search evaluation/samples/sample-annual-report.pdf "Revenue" --page
 
-# Read target pages as low-token cited Markdown
+# Read pages 1-2 as compact cited Markdown
 npx -y pdf-decompiler read evaluation/samples/sample-annual-report.pdf --pages 1-2 --markdown --compact
 
-# Render a crisp clipped visual proof crop
+# Render a cropped PNG around a specific bounding box (x,y,width,height)
 npx -y pdf-decompiler crop evaluation/samples/sample-annual-report.pdf 1 --bbox 40,40,400,250 --out proof.png
 
-# Verify a factual claim against cited PDF elements (offline deterministic by default)
-npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 million" --elements table:12:1 --provider auto
+# Verify a claim against cited element IDs (offline deterministic mode by default)
+npx -y pdf-decompiler verify evaluation/samples/sample-annual-report.pdf --claim "FY2025 revenue was $42.5 million" --elements table:12:1 --provider auto
 ```
 
-### 2. MCP Server (Claude Desktop, Claude Code, Codex, Cursor, Windsurf, VS Code, Antigravity)
+Replace `table:12:1` with any canonical element ID returned by `search` or `read`. Use `pdf-decompiler table <pdf> <elementId>` when you want a paginated slice of a large table with its verbatim title and column headers.
 
-Generate the exact configuration snippet for your client:
+### MCP server
+
+Print the ready-to-paste client configuration for your environment:
 
 ```bash
 npx -y pdf-decompiler setup --client claude-code --allow-root ./pdfs
@@ -42,7 +54,7 @@ npx -y pdf-decompiler setup --client claude-desktop --allow-root ./pdfs
 npx -y pdf-decompiler setup --client vscode --allow-root ./pdfs
 ```
 
-Or add directly to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, Windsurf, Antigravity):
+For clients using `mcpServers` (Claude Desktop, Cursor, Windsurf, Antigravity), add:
 
 ```json
 {
@@ -55,7 +67,7 @@ Or add directly to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.j
 }
 ```
 
-For **VS Code** (`.vscode/mcp.json`), use `"servers"` with `"type": "stdio"` (see [Client Compatibility](docs/CLIENT-COMPATIBILITY.md)):
+VS Code uses `"servers"` with `"type": "stdio"` in `.vscode/mcp.json` (see [Client Compatibility](docs/CLIENT-COMPATIBILITY.md) for client-specific details):
 
 ```json
 {
@@ -69,60 +81,62 @@ For **VS Code** (`.vscode/mcp.json`), use `"servers"` with `"type": "stdio"` (se
 }
 ```
 
-*(Backward compatible: `pdf-decompiler-mcp` bin alias and zero-arg stdio launch continue to work unchanged.)*
+Existing setups that invoke the `pdf-decompiler-mcp` binary or launch with zero-arg stdio remain backward compatible.
 
-### 3. Agent Skill
+### Agent Skill
 
-Install the included [Agent Skill](skills/pdf-decompiler/SKILL.md) so coding agents automatically prefer low-token cited retrieval, check table units, escalate to visual crops, and run `pdf_verify_claim` before presenting high-stakes numbers.
+If your coding agent supports skills, point it at [skills/pdf-decompiler/SKILL.md](skills/pdf-decompiler/SKILL.md). It teaches the agent to search before reading full pages, check table scale headers, fall back to `pdf_render_page` crops on dense tables or charts, and verify numbers with `pdf_verify_claim` before reporting them.
 
----
+## Verifying claims (pdf_verify_claim)
 
-## Verifiable Claim Gate (`pdf_verify_claim`)
+Most retrieval tools stop once text leaves the parser. `pdf_verify_claim` adds a two-stage check before an agent repeats a number or derived calculation to a user.
 
-Enterprise and high-stakes workflows cannot rely on unverified LLM summaries. **PDF Decompiler v4.0** ships an opt-in, harness-enforceable **Verifiable Claim Gate**:
+Stage 1 runs locally in ~0 to 1 ms with zero API calls. It resolves canonical `elementIds` against the current extraction generation (catching stale or made-up IDs), checks numeric grounding, reads table scale notes such as `(in millions)` or `(in thousands)` while keeping per-share metrics like EPS exempt from table-wide scaling, handles accounting negatives like `(15.0)`, checks currencies and fiscal years, and recomputes derived arithmetic (`sum`, `difference`, `ratio`, `share %`, `% change`).
 
-1. **Stage 1 — Local Deterministic Gate (~0–1 ms, 0 API tokens, offline by default):** Resolves cited canonical `elementIds` from the exact extraction generation (rejecting stale/fabricated IDs), verifies numeric grounding, resolves table unit notes (`(in thousands/millions/billions)`), checks accounting-negative signs `(15.0)`, validates years/periods, and checks derived arithmetic (`sum`, `difference`, `ratio`, `share %`, `% change`).
-2. **Stage 2 — Pluggable Remote Decision Models (Explicit Opt-In Only):** Supports **TypeSafe AI `Jev`** (`TYPESAFE_API_KEY`, evaluating 4 parallel calibrated `noul` probabilities in ~160 ms), plus `gemini-decisions` and `openai-compat` adapters. **Privacy by default:** `provider: "auto"` stays strictly offline deterministic unless `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` (`--allow-remote-verify`) is explicitly enabled or a remote `provider` (`"jev"`, `"gemini-decisions"`, `"openai-compat"`) is explicitly passed.
-3. **Cryptographic Attestation & Harness Enforcement:** Every verdict is signed with domain-separated **HMAC-SHA256** (`pdf-decompiler/verify` exports `verifyAttestation()`). Pair with the included [Stop Hook](examples/hooks/verify-claims-hook.mjs) or `pdf-decompiler gate` to fail closed on missing keys, invalid signatures, `claimSha256` mismatches, or `verdict !== "supported"`.
+Stage 2 is strictly opt-in. Leaving `provider: "auto"` stays completely offline so excerpts never leave your machine unless you set `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` (`--allow-remote-verify`) or explicitly select a remote provider (`jev`, `gemini-decisions`, or `openai-compat`). Keeping the default offline avoids surprise network traffic, latency, and token bills during normal local runs.
 
-**Controlled 12-Case Benchmark ([docs/VERIFICATION-BENCHMARK.md](docs/VERIFICATION-BENCHMARK.md)):** `12/12` (`100%` precision & recall across 4 positive controls + 8 adversarial wrong-year, wrong-unit, wrong-scope, sign-flip, swapped-entity, and miscomputed-ratio traps; `5/8` traps short-circuited locally in `0–1 ms` with `0` API tokens).
+Every verdict can be signed with a domain-separated HMAC-SHA256 attestation (`pdf-decompiler/verify` exports `verifyAttestation()`). You can enforce those attestations in CI or an agent stop hook using [examples/hooks/verify-claims-hook.mjs](examples/hooks/verify-claims-hook.mjs) or `pdf-decompiler gate`, failing closed on missing keys, tampered claims, or any verdict other than `"supported"`.
 
----
+On the 12-case benchmark in [docs/VERIFICATION-BENCHMARK.md](docs/VERIFICATION-BENCHMARK.md) (4 positive controls and 8 adversarial traps covering wrong years, wrong units, wrong scopes, sign flips, swapped entities, and miscomputed ratios), the gate scored 12/12 precision and recall.
 
-## Extraction, OCR & Permissive Apache-2.0 Architecture
+## Architecture, OCR, and licensing
 
-- **100% Permissive Stack (`Apache-2.0`):** Powered by Chromium **PDFium WASM** (`@hyzyla/pdfium`, MIT/BSD-3-Clause) + **PDF.js** (`Apache-2.0`) lazy CTM vector path extraction — **zero AGPL/GPL runtime dependencies** (`npm run license:check` enforces permissive-only licenses).
-- **Verified Extraction Parity:** On the frozen 90-PDF blind held-out olmOCR split (`421` checks), v4.0 PDFium + PDF.js (`rev 41`) improved over v3.3 MuPDF (`rev 39`) across every category: `50.8% -> 53.2%` overall micro (`+2.4 pp`), `57.1% -> 62.7%` multi-column (`+5.6 pp`), and `54.8% -> 56.7%` tables (`+1.9 pp`).
-- **Local OCR (Tesseract + Optional Pure-Node ONNX PP-OCR):** Uses Tesseract CLI by default. To opt into zero-Python CPU PP-OCR without inflating the default install (~293 MB saved), install the optional `onnxruntime-node` peer dependency and fetch the pinned SHA-256 verified PP-OCRv5 models:
-  ```bash
-  npm install onnxruntime-node
-  npx -y pdf-decompiler ocr install
-  npx -y pdf-decompiler mcp --ocr-engine onnx --allow-root ./pdfs
-  ```
-- **Security & Isolation:** Deny-by-default local root allowlists (with MCP `roots/list` workspace confinement that never widens `--allow-root`), DNS-pinned fail-closed IPv4/IPv6 HTTPS SSRF protection, isolated parser/render worker subprocesses with memory/wall-clock termination, and `hidden_text_suspected` prompt-injection diagnostics.
+PDF Decompiler uses Chromium PDFium WASM (`@hyzyla/pdfium`, MIT/BSD-3-Clause) paired with lazy PDF.js (`Apache-2.0`) vector path extraction. We moved off MuPDF in v4 so the runtime has zero AGPL/GPL dependencies (`npm run license:check` enforces permissive dependencies across the tree).
 
----
+Moving away from MuPDF did not cost extraction accuracy. On the frozen 90-PDF blind held-out olmOCR split (421 checks), v4 PDFium + PDF.js beat v3.3 MuPDF across the board: `50.8% -> 53.2%` overall micro accuracy, `57.1% -> 62.7%` on multi-column pages, and `54.8% -> 56.7%` on tables.
+
+For scanned pages, PDF Decompiler defaults to the Tesseract CLI when present on your system. If you want zero-Python pure-Node ONNX PP-OCR instead, install the optional peer dependency and fetch the pinned SHA-256 verified PP-OCRv5 models:
+
+```bash
+npm install onnxruntime-node
+npx -y pdf-decompiler ocr install
+npx -y pdf-decompiler mcp --ocr-engine onnx --allow-root ./pdfs
+```
+
+Keeping `onnxruntime-node` optional keeps the default `npx` install roughly 293 MB smaller for users who only read born-digital PDFs or already have Tesseract installed.
+
+On the security side, local filesystem access is denied by default unless directories are passed via `--allow-root` (MCP `roots/list` workspace confinement further narrows access and never widens `--allow-root`). Remote PDF fetches enforce DNS-pinned fail-closed IPv4/IPv6 SSRF checks, parsing and rendering run inside isolated worker subprocesses with memory and wall-clock limits, and suspicious zero-opacity or tiny-font spans trigger `hidden_text_suspected` warnings for prompt-injection visibility.
 
 ## MCP Tool Surface
 
-`SCHEMA_VERSION = "4.0.0"` — 10 composable tools:
+`SCHEMA_VERSION = "4.0.0"` exposes 10 tools over MCP stdio:
 
 | Tool | Purpose |
 | --- | --- |
-| `pdf_open` | Open a local or HTTPS PDF and return generation-bound `documentId` + `extractionFingerprint` |
-| `pdf_document_info` | Return metadata, outline, counts, warnings, and cache status (supports one-shot `source`) |
-| `pdf_search` | Offline inverted-index BM25, phrase, semantic, or hybrid search with compact citations by default (supports one-shot `source`) |
-| `pdf_search_documents` | Ranked cited search across 2–8 open PDFs (supports compact & page modes) |
+| `pdf_open` | Open a local or HTTPS PDF and return a generation-bound `documentId` and `extractionFingerprint` |
+| `pdf_document_info` | Return metadata, outline, element counts, warnings, and cache status (supports one-shot `source`) |
+| `pdf_search` | Offline BM25, phrase, semantic, or hybrid search with compact citations by default (supports one-shot `source`) |
+| `pdf_search_documents` | Ranked cited search across 2 to 8 open PDFs |
 | `pdf_search_folder` | Bounded cited search across up to 32 PDFs in an allowed local directory |
-| `pdf_get_pages` | Budgeted cited page retrieval in `markdown` or `structured` (`detail: "compact"` saves ~50% tokens) |
+| `pdf_get_pages` | Budgeted page retrieval in `markdown` or `structured` format (`detail: "compact"` cuts token usage roughly in half) |
 | `pdf_get_element` | Resolve a single element or paginated table slice with verbatim `tableContext` (title, units, headers) |
-| `pdf_render_page` | Pooled, clipped PDFium visual proof rendering (`png`/`jpeg`, inline or resource URI) |
-| `pdf_verify_claim` | Offline-first Claim Gate + opt-in Stage 2 decision models returning `supported`/`unsubstantiated`/`contradicted` + signed HMAC-SHA256 attestation |
-| `pdf_close` | Release handles by `{ documentId, extractionFingerprint }` or `{ sourceId }` alone |
-
----
+| `pdf_render_page` | Render a full page or clipped `bbox` via PDFium (`png` or `jpeg`, inline or resource URI) |
+| `pdf_verify_claim` | Two-stage claim verification returning `supported`, `unsubstantiated`, or `contradicted` plus optional HMAC-SHA256 attestation |
+| `pdf_close` | Release open handles by `{ documentId, extractionFingerprint }` or `{ sourceId }` |
 
 ## Documentation
+
+Full documentation and guides live at [noobieisgod.github.io/pdf-decompiler-mcp](https://noobieisgod.github.io/pdf-decompiler-mcp/) and in the repository:
 
 - [Architecture & Canonical Contract](docs/ARCHITECTURE.md)
 - [Tool & Schema Reference](docs/TOOLS.md)
@@ -131,5 +145,6 @@ Enterprise and high-stakes workflows cannot rely on unverified LLM summaries. **
 - [Client Compatibility](docs/CLIENT-COMPATIBILITY.md)
 - [Verifiable Claim Gate Benchmark](docs/VERIFICATION-BENCHMARK.md)
 - [Migration Guide (v3 -> v4)](MIGRATION.md)
-- [Security Policy](SECURITY.md) & [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+- [Security Policy](SECURITY.md)
+- [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 - [Changelog](CHANGELOG.md)
