@@ -1,6 +1,6 @@
 # Architecture
 
-PDF Decompiler (`pdf-decompiler`) is a native ESM, local-first PDF evidence, retrieval, and claim-verification engine shipping a unified CLI, Agent Skill, and local stdio MCP server (`SCHEMA_VERSION = "4.0.0"`, `EXTRACTION_REVISION = 41`). It uses the official MCP TypeScript SDK v2 packages, an Apache-2.0 hybrid **PDFium WASM** (`@hyzyla/pdfium`) and **PDF.js** (`pdfjs-dist`) extractor, a canonical generation model, a content-addressed cache, bounded retrieval, and a two-stage Verifiable Claim Gate. (MuPDF was removed in v4.0.0 to eliminate AGPL copyleft dependencies.)
+PDF Decompiler (`pdf-decompiler`) is a native ESM, local-first PDF evidence, retrieval, and claim-verification engine shipping a unified CLI, Agent Skill, and local stdio MCP server (`SCHEMA_VERSION = "4.0.0"`, `EXTRACTION_REVISION = 42`). It uses the official MCP TypeScript SDK v2 packages, an Apache-2.0 hybrid **PDFium WASM** (`@hyzyla/pdfium`) and **PDF.js** (`pdfjs-dist`) extractor, a canonical generation model, a content-addressed cache, bounded retrieval, and a two-stage Verifiable Claim Gate. (MuPDF was removed in v4.0.0 to eliminate AGPL copyleft dependencies.)
 
 ## Processing flow
 
@@ -63,7 +63,7 @@ Extraction revision 34 hardens vector table bounds (`VECTOR_TABLE_LIMITS`, abort
 
 Extraction revision 35 (historical v3.x) added a bounded opt-in local RapidOCR provider (`ocrEngine: 'rapidocr'`, keeping `'tesseract'` as default; configured via `PDF_DECOMPILER_OCR_ENGINE`, `PDF_DECOMPILER_RAPIDOCR_PYTHON`, `PDF_DECOMPILER_OCR_THREADS` or `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`) running offline in an isolated `python -I` worker (`src/extract/rapidocr-worker.py`, `src/extract/ocr-rapidocr.mjs`), plus bounded raster rule extraction (`src/extract/raster-rules.mjs`). See [OCR experiments](OCR-EXPERIMENTS.md) and [Vector table experiments](TABLE-EXPERIMENTS.md).
 
-### v4.0+ Hybrid PDFium WASM + PDF.js Backend (`EXTRACTION_REVISION = 41`)
+### v4.0+ Hybrid PDFium WASM + PDF.js Backend (introduced in extraction revision 41)
 
 - **Apache-2.0 hybrid backend (`src/backend/hybrid-document-backend.mjs`):** Replaces AGPL MuPDF with Chromium **PDFium WASM** (`@hyzyla/pdfium`, `src/backend/pdfium-runtime.mjs`) for pooled, clipped page raster rendering (with deterministic page-handle cleanup after each render) and **PDF.js** (`pdfjs-dist`, `src/backend/pdfjs-backend.mjs`, `src/backend/pdfjs-vectors.mjs`) for text spans, font-encoding inspection, links, annotations, metadata, outlines, and **lazy** DrawOPS CTM vector path extraction (including Form XObjects, initialized only when vector evidence is needed).
 - **Pure-Node ONNX PP-OCR (`ocrEngine: "onnx"`):** In addition to default Tesseract CLI and opt-in Python RapidOCR, v4.0+ adds an isolated pure-Node ONNX PP-OCR worker (`src/extract/ppocr-worker.mjs`, `src/extract/ocr-onnx-node.mjs`) backed by the optional peer dependency `onnxruntime-node` and pinned-commit SHA-256 verified Apache-2.0 PP-OCRv5 mobile models (`src/extract/ocr-models.mjs`, installed via `pdf-decompiler ocr install`).

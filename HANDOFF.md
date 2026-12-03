@@ -1,4 +1,6 @@
 # Handoff
+**2026-12-03 SciEGQA figure evidence (Codex, GPT-6).** Integrated into main from the isolated candidate based on ed4fca1. The official Mortgage example question locates p.8, but the released server cites caption text outside the plot and assigns the nearby left-column heading to the figure. Extraction revision 42 requires same-column caption overlap and favors numbered labels. Page-mode BM25 search revision 6 anchors an explicit visual question on a single nearby numbered figure when the best non-exact match falls immediately below it. The original question now cites figure:8:1 and the rendered evidence shows both operands. The ignored validation receipts are in the primary checkout at artifacts/promotion-sciegqa/. The change is on the development branch and has no new package release.
+
 
 **Last updated:** 2026-12-03 (Google Antigravity, Gemini 4 Neon — `v4.0.1` released on GitHub, GitHub/npm/Pages SEO + human-voiced README & static site live)
 

@@ -8,7 +8,7 @@ import { anchorLinkAnnotations } from '../src/extract/links.mjs';
 import { processOnePage } from '../src/extract/page-processor.mjs';
 import { buildPageProfile, decidePageRouting, hasUnmappedFontEncoding } from '../src/extract/router.mjs';
 import { detectTables } from '../src/extract/tables.mjs';
-import { buildTextBlocks } from '../src/extract/text.mjs';
+import { buildTextBlocks, findCaptionForImage } from '../src/extract/text.mjs';
 import { extractVectorTables, VECTOR_TABLE_LIMITS } from '../src/extract/vector-table.mjs';
 import { mergeCanonicalModels } from '../src/model/canonical.mjs';
 import { DocumentManager } from '../src/runtime/document-manager.mjs';
@@ -894,4 +894,16 @@ test('document-supported tableContext attaches verbatim title, units, headers, m
     // Negative control: plain headerless table with no title/units returns null
     const plainTable = { id: 'table:1:1', type: 'table', page: 1, bbox: { x: 40, y: 300, width: 200, height: 60 }, headerRows: 0, rows: [['A', '1']] };
     assert.equal(buildTableContext(plainTable, [plainTable]), null);
+});
+
+test('numbered figure captions are matched in the same column', () => {
+    const image = { x: 260, yTop: 20, w: 160, h: 100 };
+    const block = (text, x, y, width) => ({ text, bbox: { x, y, width, height: 10 } });
+    const heading = block('Nearby heading', 70, 16, 120);
+    const unrelated = block('Figure 1. Other column', 70, 123, 130);
+    const caption = block('Figure 2. Wetland observations', 252, 128, 170);
+    const note = block('Field results', 270, 10, 145);
+    assert.equal(findCaptionForImage(image, [heading, unrelated]), null);
+    assert.equal(findCaptionForImage(image, [heading, unrelated, caption, note]), caption.text);
+    assert.equal(findCaptionForImage(image, [note]), note.text);
 });

@@ -3,7 +3,7 @@ import { PdfDecompilerError } from '../core/errors.mjs';
 const TOKEN_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]|[[\p{L}\p{N}]--[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]]+/gv;
 const MAX_PHRASE_TOKENS = 64;
 export const BM25_INDEX_VERSION = 5;
-export const BM25_SEARCH_REVISION = 5;
+export const BM25_SEARCH_REVISION = 6;
 
 const FIELD_BOOSTS = Object.freeze({
     heading: 1.2,
@@ -322,6 +322,7 @@ export function searchBm25(index, query, options = {}) {
     const typeSet = options.elementTypes ? new Set(options.elementTypes) : null;
     const pageMatches = options.granularity === 'page' ? new Map() : null;
     const snippetChars = options.snippetChars || 500;
+    const locateVisual = pageMatches && !options.phrase && /\b(?:figure|plot|chart|graph|legend)\b/i.test(query);
 
     // Accumulate candidate documents via inverted postings list in O(sum(df(q_i)))
     const candidates = new Map(); // docIdx -> { score, matchedTerms, positions: Map<token, number[]> }
@@ -391,6 +392,10 @@ export function searchBm25(index, query, options = {}) {
                 termFreqs: new Map(),
                 bestMatch: null,
             };
+            if (locateVisual && document.type === 'figure'
+                && /^(?:fig(?:ure)?\.?|chart|plate)\s+[A-Z]?\d+\b/i.test(document.text)) {
+                (pageMatch.figures ??= []).push({ document, positions, phraseStart, score });
+            }
             pageMatch.occurrences += occurrences;
             for (const term of matchedTerms) {
                 const tf = positions.get(term)?.length || 0;
@@ -428,7 +433,19 @@ export function searchBm25(index, query, options = {}) {
                 || b.pageMatch.bestMatch.score - a.pageMatch.bestMatch.score
                 || a.pageMatch.bestMatch.document.page - b.pageMatch.bestMatch.document.page)
             .map(({ pageMatch, pageScore }) => {
-                const { document, positions, phraseStart, score } = pageMatch.bestMatch;
+                const best = pageMatch.bestMatch;
+                const box = best.document.citation?.bbox;
+                // A hit in a caption continuation can surface its figure for a visual question.
+                const nearby = box && best.document.type === 'block' && best.phraseStart === null
+                    ? pageMatch.figures?.filter(item => {
+                        const figure = item.document.citation?.bbox;
+                        if (!figure) return false;
+                        const gap = box.y - figure.y - figure.height;
+                        const overlap = Math.min(box.x + box.width, figure.x + figure.width) - Math.max(box.x, figure.x);
+                        return gap >= 0 && gap <= 28 && overlap >= Math.min(box.width, figure.width) / 2;
+                    })
+                    : null;
+                const { document, positions, phraseStart, score } = nearby?.length === 1 ? nearby[0] : best;
                 const result = searchResult(
                     index,
                     document,
@@ -440,6 +457,7 @@ export function searchBm25(index, query, options = {}) {
                     termWeights,
                     { pageScore, elementScore: score },
                 );
+                if (document !== best.document) result.snippet = document.text.slice(0, snippetChars);
                 pageOccurrences.set(result, pageMatch.occurrences);
                 return result;
             });

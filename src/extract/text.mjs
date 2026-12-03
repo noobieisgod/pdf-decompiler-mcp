@@ -780,13 +780,20 @@ export function groupItemsIntoRows(items) {
 }
 
 export function findCaptionForImage(imagePos, textBlocks) {
-    const candidates = textBlocks.filter(block => {
-        const verticallyClose = Math.abs(block.yTop - (imagePos.yTop + imagePos.h)) <= CAPTION_MAX_DIST
-            || Math.abs((block.yBottom ?? block.yTop) - imagePos.yTop) <= CAPTION_MAX_DIST;
-        const horizontallyNear = block.x <= imagePos.x + imagePos.w + 48
-            && block.x + 480 >= imagePos.x - 48;
-        return verticallyClose && horizontallyNear;
-    });
-    const match = candidates.sort((a, b) => Math.abs(a.yTop - imagePos.yTop) - Math.abs(b.yTop - imagePos.yTop))[0];
-    return match?.text?.replace(/\s+/g, ' ').trim() || null;
+    const imageBottom = imagePos.yTop + imagePos.h;
+    let match = null;
+    for (const block of textBlocks) {
+        const box = block.bbox;
+        const caption = block.text?.replace(/\s+/g, ' ').trim();
+        if (!box || !caption) continue;
+        const overlap = Math.min(box.x + box.width, imagePos.x + imagePos.w) - Math.max(box.x, imagePos.x);
+        if (overlap < Math.min(box.width, imagePos.w) / 2) continue;
+        const gap = Math.max(box.y - imageBottom, imagePos.yTop - box.y - box.height);
+        if (gap < -2 || gap > CAPTION_MAX_DIST) continue;
+        const labeled = /^(?:fig(?:ure)?\.?|chart|plate)\s+[A-Z]?\d+\b/i.test(caption);
+        if (!match || (labeled && !match.labeled) || (labeled === match.labeled && gap < match.gap)) {
+            match = { caption, gap, labeled };
+        }
+    }
+    return match?.caption ?? null;
 }

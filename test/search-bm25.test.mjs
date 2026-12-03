@@ -159,3 +159,24 @@ test('long excerpts anchor on the highest-IDF matched term instead of an earlier
     assert.match(hit.snippet, /EBITDAR reached \$842 million/);
     assert.ok(hit.snippet.length <= 120);
 });
+
+test('visual page search returns the figure next to a matching caption continuation', () => {
+    const anchor = { x: 270, y: 145, width: 175, height: 12 };
+    const figure = { x: 270, y: 25, width: 170, height: 105 };
+    const raw = rawDocument(1);
+    raw.pages[0].tables = [];
+    raw.pages[0].textBlocks = [{ text: 'The water elevation is shown for all seasons', role: 'text', bbox: anchor }];
+    const model = buildCanonicalModel(Buffer.from('%PDF-visual-anchor'), raw, config, 'deps');
+    const asFigure = (id, bbox) => ({
+        id, page: 1, type: 'figure', caption: 'Figure 2. The field observations', readingOrder: 0,
+        citation: { documentId: model.documentId, extractionFingerprint: model.extractionFingerprint, pageId: 'page:1', elementId: id, bbox },
+    });
+    model.elements.push(asFigure('figure:1:1', figure), asFigure('figure:1:2', { ...figure, x: 50 }));
+    const index = buildBm25(model);
+    const options = { granularity: 'page' };
+    const [hit] = searchBm25(index, 'What is the water elevation in the plot legend?', options);
+    assert.equal(hit.citation.elementId, 'figure:1:1');
+    assert.match(hit.snippet, /^Figure 2./);
+    assert.equal(searchBm25(index, 'What is the water elevation?', options)[0].type, 'block');
+    assert.equal(searchBm25(index, 'water elevation', { ...options, phrase: true })[0].type, 'block');
+});
