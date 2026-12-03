@@ -20,4 +20,4 @@ npm run test:local-pdfs
 
 The local test command runs the two included samples and also runs Heavy Test One when it is present. Missing download-only samples are reported by absence rather than treated as checked-in content.
 
-The repository's AGPL license does not replace the document licenses recorded in `manifest.json` and `ATTRIBUTION.md`.
+The repository's Apache-2.0 license (using Chromium PDFium WASM + PDF.js in v4.0.1) does not replace the document licenses recorded in `manifest.json` and `ATTRIBUTION.md`.

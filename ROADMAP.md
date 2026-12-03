@@ -1,5 +1,15 @@
 # Roadmap and Decision Gates
 
+## v4.0.1 Post-Release Hardening & v4.0.0 Release History
+
+- **2026-12-03 `v4.0.1` Adversarial Audit & Hardening (`Apache-2.0`, `SCHEMA_VERSION = 4.0.0`, `EXTRACTION_REVISION = 41`, `BM25_INDEX_VERSION = 5`):**
+  - Completed 4-track adversarial audit across Backend/OCR, MCP/Security/Retrieval, Claim Gate/CLI, and Docs/Packaging/CI/QA.
+  - Fixed Linux CI `prlimit` crash (`src/runtime/subprocess.mjs`), PDFium WASM `FPDF_PAGE` handle leaks, lazy PDF.js vector extraction + Form XObject support, pure-Node ONNX PP-OCR end-to-end (`async close()`, `buildRapidOcrResult`, commit-pinned SHA-256 PP-OCRv5 models), and `onnxruntime-node` optional `peerDependencies` (~293 MB install reduction).
+  - Hardened cache locking (live-PID preservation + atomic reap), binary `semantic.bin` persistence + `NaN` filtering + single-count RRF, IPv6 SSRF protections, `searchFolder` `denyRoots`/handle-close hygiene, `roots/list` operator confinement, `hidden_text_suspected` prompt-injection detection, Claim Gate privacy-by-default + Stage 1/2 fixes (EPS exemption, natural-English loss, accounting parens, currency/negation, no Stage 2 short-circuit), fail-closed claim-bound Stop Hook, CLI `node:util` `parseArgs` + VS Code `servers` schema, and 13 documentation files.
+  - Verified: `160/160` unit tests (including `test/v4-audit-fixes.test.mjs`), live ONNX PP-OCR (`ocr install` + `DocumentManager`), live TypeSafe AI Jev (`12/12`), `test:local-pdfs`, `license:check` (`72` permissive packages), `npm audit` (`0` vulnerabilities), and `verify-packages.mjs` (`pdf-decompiler-4.0.1.tgz` 598 KB, `.mcpb` 30.6 MB).
+- **2026-12-03 `v4.0.0` Strategic Release (`Apache-2.0`):**
+  - Migrated off MuPDF (`AGPL-3.0-only`) to PDFium WASM + PDF.js (`Apache-2.0`, beating MuPDF on the frozen 90-PDF held-out olmOCR split: micro `50.8% -> 53.2%`), shipped 10-tool v4.0 MCP surface, unified `pdf-decompiler` CLI + Agent Skill, optional pure-Node ONNX PP-OCR, and Verifiable Claim Gate.
+
 ## v3.3.0 Release and Validation History
 
 - **2026-12-01 Focused Release-Blocker Fixes & Self-Serve Demo (`EXTRACTION_REVISION = 36`, uncommitted on `0c816be`):**

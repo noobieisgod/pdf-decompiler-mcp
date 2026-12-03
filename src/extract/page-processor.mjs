@@ -19,7 +19,7 @@ const MIN_OCR_RESOLUTION_RETRY_SCALE = 1.25;
 function buildRuntimeRenderNotice(kind) {
     return `(${kind} unavailable in the current runtime)`;
 }
-export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, readTableEvidence, withPageVectors, textEncoding, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
+export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight, rawItems, mcidMap, resolveDestination, ensurePageVectors, readTableEvidence, withPageVectors, textEncoding, renderPageCanvas: renderPageCanvasOverride }, hfPositions, maxImageDim, options = {}) {
     const {
         allowImageRendering = true,
         allowOcr = true,
@@ -33,7 +33,7 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
         ocrLanguages = 'eng',
         deferOcr = false,
     } = options;
-    const useRapidOcr = ocrEngine === 'rapidocr' || (ocrEngine === 'onnx' && Boolean(rapidOcrSession));
+    const useRapidOcr = ocrEngine === 'rapidocr' || ocrEngine === 'onnx';
     const rapidOcrAvailable = () => Boolean(rapidOcrSession) && (ocrEngine === 'onnx' || skipRapidOcrProbe || detectRapidOcr(rapidocrPython));
     const bodyItems = hfPositions.size > 0
         ? rawItems.filter(item => {
@@ -77,21 +77,33 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
     }
     let microTextChars = 0;
     let promptInjectionSuspected = false;
+    const microParts = [];
+    const smallParts = [];
     const INJECTION_RE = /\b(?:ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+prior\s+instructions|you\s+are\s+now\s+a|system\s+prompt\s*:)/i;
     for (const item of rawItems) {
         const text = String(item.str || '').trim();
         if (!text) continue;
         const t = item.transform || [];
-        const fontSize = Math.hypot(t[0] || 0, t[1] || 0) || Math.hypot(t[2] || 0, t[3] || 0) || Number(item.height || 0);
-        const tx = Number(t[4] ?? 0);
-        const ty = Number(t[5] ?? 0);
-        const offPage = tx < -50 || ty < -50 || tx > (viewport?.width || 1000) + 50 || ty > (viewport?.height || 1000) + 50;
+        const fontSize = Number(item.fontSize) || Math.hypot(t[0] || 0, t[1] || 0) || Math.hypot(t[2] || 0, t[3] || 0) || Number(item.height || 0);
+        const offPage = Boolean(item.offPage) || (t.length >= 6 && (
+            Number(t[4]) < -50 || Number(t[5]) < -50
+            || Number(t[4]) > (viewport?.width || 1000) + 50
+            || Number(t[5]) > (viewport?.height || 1000) + 50
+        ));
         if ((fontSize > 0 && fontSize < 2.0) || offPage) {
             microTextChars += text.length;
+            microParts.push(text);
             if (INJECTION_RE.test(text)) promptInjectionSuspected = true;
-        } else if (fontSize > 0 && fontSize < 4.5 && INJECTION_RE.test(text)) {
-            promptInjectionSuspected = true;
+        } else if (fontSize > 0 && fontSize < 4.5) {
+            smallParts.push(text);
+            if (INJECTION_RE.test(text)) promptInjectionSuspected = true;
         }
+    }
+    if (!promptInjectionSuspected && microParts.length > 1 && INJECTION_RE.test(microParts.join(' '))) {
+        promptInjectionSuspected = true;
+    }
+    if (!promptInjectionSuspected && smallParts.length > 1 && INJECTION_RE.test(smallParts.join(' '))) {
+        promptInjectionSuspected = true;
     }
     if (promptInjectionSuspected || microTextChars >= 40) {
         extractionWarnings.push({
@@ -134,7 +146,9 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             extractionMode = 'visual_fallback';
             routingMode = 'page_visual_fallback';
             contentClass = 'scan_like';
-            ocrReason = useRapidOcr ? 'RapidOCR offline runtime is not available' : 'Tesseract not available on PATH';
+            ocrReason = useRapidOcr
+                ? (ocrEngine === 'onnx' ? 'ONNX PP-OCR runtime or models are not available' : 'RapidOCR offline runtime is not available')
+                : 'Tesseract not available on PATH';
         } else if (useRapidOcr) {
             ocrAttempted = true;
             ocrRegions.attempted += 1;
@@ -396,11 +410,14 @@ export async function processOnePage({ pageNum, pdfjsPage, viewport, pageHeight,
             const equationItems = new Set(bodyItems.filter(({ bbox }) => bbox && fractions.some(box =>
                 bbox.x >= box.x && bbox.x + bbox.width <= box.x + box.width && bbox.y >= box.y && bbox.y + bbox.height <= box.y + box.height)));
             const tableItems = equationItems.size ? bodyItems.filter(item => !equationItems.has(item)) : bodyItems;
+            const shouldReadVectors = Boolean(withPageVectors)
+                && (visualInspection.visualSignals.vectorPaintCount > 0 || visualInspection.visualSignals.uncertain);
+            if (ensurePageVectors && (visualInspection.mayHaveRowBands || shouldReadVectors)) {
+                await ensurePageVectors();
+            }
             const banded = visualInspection.mayHaveRowBands
                 ? recoverVectorTable(tableItems, viewport, { tables: [], nonTableItems: tableItems }, readTableEvidence)
                 : { tables: [], nonTableItems: tableItems };
-            const shouldReadVectors = Boolean(withPageVectors)
-                && (visualInspection.visualSignals.vectorPaintCount > 0 || visualInspection.visualSignals.uncertain);
             let vectorResult = null;
             if (shouldReadVectors && banded.nonTableItems.length >= 4) {
                 try {

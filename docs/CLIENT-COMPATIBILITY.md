@@ -20,16 +20,60 @@ Image behavior is request driven, not inferred from a nonexistent generic client
 
 Inspector 1.0.0 was also attempted on 2026-08-01. Its package emitted an official v1 deprecation notice and the connection closed before discovery, so it is not listed as compatible.
 
-## Manual Windows checks for the 3.3.0 candidate
+## Client Configuration (v4.0.1 — 10 Tools)
 
-From the v3.3.0 source checkout, run `npm ci`. Download the tarball, Windows x64 MCPB preview, and `checksums.sha256` into one directory. Compare the hashes before installing. Use the synthetic `text.pdf` fixture so only test content reaches the desktop client. [v3.3.0 downloads](https://github.com/noobieisgod/pdf-decompiler-mcp/releases/tag/v3.3.0)
+All seven clients below connect over stdio to the 10-tool MCP server (`SCHEMA_VERSION = "4.0.0"`). You can also generate snippets with `npx -y pdf-decompiler setup --client <name> --allow-root /path/to/pdfs`.
+
+- **Claude Desktop** (`claude_desktop_config.json` or `.mcpb` Desktop Extension):
+  ```json
+  {
+    "mcpServers": {
+      "pdf-decompiler": {
+        "command": "npx",
+        "args": ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]
+      }
+    }
+  }
+  ```
+- **Claude Code:**
+  ```bash
+  claude mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs
+  ```
+- **Codex (`codex` CLI / Desktop):**
+  ```bash
+  codex mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs
+  ```
+  *(Or `[mcp_servers.pdf-decompiler]` in `~/.codex/config.toml`.)*
+- **Cursor** (`.cursor/mcp.json` or `~/.cursor/mcp.json`): uses `"mcpServers"` with `"command": "npx"` and `"args": ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]`.
+- **Windsurf** (`~/.codeium/windsurf/mcp_config.json`): uses `"mcpServers"` with `"command": "npx"` and `"args": ["-y", "pdf-decompiler", "mcp", "--allow-root", "/path/to/pdfs"]`.
+- **VS Code** (`.vscode/mcp.json` — uses `"servers"` with `"type": "stdio"`, **not** `"mcpServers"`):
+  ```json
+  {
+    "servers": {
+      "pdf-decompiler": {
+        "type": "stdio",
+        "command": "npx",
+        "args": ["-y", "pdf-decompiler", "mcp", "--allow-root", "${workspaceFolder}/pdfs"]
+      }
+    }
+  }
+  ```
+- **Antigravity (`agy` CLI / Desktop):**
+  ```bash
+  agy mcp add pdf-decompiler -- npx -y pdf-decompiler mcp --allow-root /path/to/pdfs
+  ```
+  *(Writes `"mcpServers"` in `~/.gemini/config/mcp_config.json` / `~/.gemini/antigravity/mcp_config.json`.)*
+
+## Manual Windows checks
+
+From a v4.0.1 source checkout, run `npm ci`. If validating release artifacts (`pdf-decompiler-4.0.1.tgz`, Windows x64 `.mcpb` preview, and `checksums.sha256`), compare SHA-256 hashes before installing and use the synthetic `text.pdf` fixture so only test content reaches the desktop client.
 
 ```powershell
-$artifacts = (Resolve-Path (Read-Host 'Directory containing the v3.3.0 downloads')).Path
+$artifacts = (Resolve-Path (Read-Host 'Directory containing the v4.0.1 downloads')).Path
 $testRoot = Join-Path $env:TEMP ('pdf-decompiler-rc-' + [guid]::NewGuid().ToString('N'))
 $pdfs = (New-Item -ItemType Directory -Path (Join-Path $testRoot pdfs) -Force).FullName
 Copy-Item test/fixtures/generated/text.pdf $pdfs
-Get-FileHash (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz'), (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.mcpb')
+Get-FileHash (Join-Path $artifacts 'pdf-decompiler-4.0.1.tgz'), (Join-Path $artifacts 'pdf-decompiler-4.0.1.mcpb')
 ```
 
 ### Codex
@@ -38,10 +82,10 @@ Get-FileHash (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz'), (Join-Path $
 
    ```powershell
    $install = Join-Path $testRoot npm
-   npm.cmd install --prefix $install (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz')
-   $entry = Join-Path $install 'node_modules/pdf-decompiler-mcp/src/index.mjs'
+   npm.cmd install --prefix $install (Join-Path $artifacts 'pdf-decompiler-4.0.1.tgz')
+   $entry = Join-Path $install 'node_modules/pdf-decompiler/src/index.mjs'
    node $entry doctor --cache-mode none --allow-root $pdfs
-   codex mcp add pdf-decompiler-rc -- node $entry --cache-mode none --allow-root $pdfs
+   codex mcp add pdf-decompiler-rc -- node $entry mcp --cache-mode none --allow-root $pdfs
    ```
 
 2. Restart the Codex desktop client, start a fresh Codex task, and verify discovery for `pdf-decompiler-rc` using the MCP settings or `/mcp`. Run the common tool checks below through the desktop client. Remove the test configuration afterward with `codex mcp remove pdf-decompiler-rc`. [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp)
@@ -51,7 +95,7 @@ Get-FileHash (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz'), (Join-Path $
 1. Preflight the bundle's own entry point in an isolated directory.
 
    ```powershell
-   $bundle = Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.mcpb'
+   $bundle = Join-Path $artifacts 'pdf-decompiler-4.0.1.mcpb'
    $unpacked = Join-Path $testRoot mcpb-preflight
    node node_modules/@anthropic-ai/mcpb/dist/cli/cli.js unpack $bundle $unpacked
    node (Join-Path $unpacked 'src/index.mjs') doctor --cache-mode none --allow-root $pdfs
@@ -61,13 +105,14 @@ Get-FileHash (Join-Path $artifacts 'pdf-decompiler-mcp-3.3.0.tgz'), (Join-Path $
 
 ### Common tool checks
 
-1. Confirm `doctor` passes Node, allow-root, and startup checks. Confirm the client discovers all eight tools listed in the [README](../README.md#eight-composable-tools).
+1. Confirm `doctor` passes Node, allow-root, and startup checks. Confirm the client discovers all ten tools listed in the [README](../README.md#mcp-tool-surface) (including `pdf_search_folder` and `pdf_verify_claim`).
 2. Open `$pdfs\text.pdf` through `pdf_open` with `ocrPolicy: "off"`. Use the returned `documentId` and `extractionFingerprint` in subsequent calls. Save the `sourceId` for `pdf_close`.
 3. Call `pdf_search` for `Heading Alpha` and check for a citation to `page:1`. Call `pdf_get_pages` with `pages: [1]`, `mode: "text"`, and `outputFormat: "markdown"`. Verify `Heading Alpha deterministic retrieval` appears in structured content.
-4. Call `pdf_render_page` for page 1 with `format: "png"`, `maxDimension: 128`, and `imageDelivery: "inline"`. Verify PNG rendering. Repeat with `imageDelivery: "resource"` and verify that the client can follow the returned URI and display the matching image. Record any limitation separately for inline and resource delivery.
-5. Call `pdf_render_page` for page 2 of the same document. Verify a structured `page_unavailable` error. Call `pdf_close` with the document identity and `sourceId`. Verify the close confirmation, then quit the desktop client and check that its candidate server process exits cleanly.
+4. Call `pdf_verify_claim` with a matching statement against the cited `elementId` (`provider: "auto"`) and verify `verdict: "supported"` with an offline deterministic check.
+5. Call `pdf_render_page` for page 1 with `format: "png"`, `maxDimension: 128`, and `imageDelivery: "inline"`. Verify PNG rendering. Repeat with `imageDelivery: "resource"` and verify that the client can follow the returned URI and display the matching image. Record any limitation separately for inline and resource delivery.
+6. Call `pdf_render_page` for page 2 of the same document. Verify a structured `page_unavailable` error. Call `pdf_close` with `{ sourceId }` (or document identity). Verify the close confirmation, then quit the desktop client and check that its candidate server process exits cleanly.
 
-Record the client version, date, package checksum, OS/architecture, and each outcome. Mark unsupported or hidden behavior as `partial` with the observed limitation.
+Record the client version, date, package checksum, OS/architecture, and each outcome. Mark unsupported or hidden behavior as `partial` with the observed limitation. (Historical v3.3.0 validation records are retained in the table below.)
 
 | Client | Version / date | Artifact SHA-256 | Install / doctor / discovery | Search / pages | Inline / resource | Error / shutdown | Result and limitations |
 | --- | --- | --- | --- | --- | --- | --- | --- |

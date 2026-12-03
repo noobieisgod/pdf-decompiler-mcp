@@ -28,12 +28,32 @@ export async function openHybridDocumentBackend(pdfBytes) {
         },
         async loadPageData(pageNum) {
             const pageData = await pdfjsBackend.loadPageData(pageNum);
-            const vectors = await extractPdfjsPageVectors(pageData.pdfjsPage, pageData.viewport);
-            const { readTableEvidence, withPageVectors } = buildPdfjsVectorHelpers(vectors, pageData.rawItems);
+            let vectorsLoaded = false;
+            let vectorsPromise = null;
+            let helpers = buildPdfjsVectorHelpers(null, pageData.rawItems);
+            const ensurePageVectors = async () => {
+                if (vectorsLoaded) return helpers;
+                if (!vectorsPromise) {
+                    vectorsPromise = extractPdfjsPageVectors(pageData.pdfjsPage, pageData.viewport)
+                        .then(vectors => {
+                            helpers = buildPdfjsVectorHelpers(vectors, pageData.rawItems);
+                            vectorsLoaded = true;
+                            return helpers;
+                        })
+                        .catch(() => {
+                            vectorsLoaded = true;
+                            return helpers;
+                        });
+                }
+                return vectorsPromise;
+            };
+            const readTableEvidence = selectBands => helpers.readTableEvidence(selectBands);
+            const withPageVectors = handler => helpers.withPageVectors(handler);
             let rasterPromise = null;
             return {
                 ...pageData,
                 textEncoding: inspectPdfjsPageTextEncoding(pageData.rawItems),
+                ensurePageVectors,
                 readTableEvidence,
                 withPageVectors,
                 renderPageCanvas: async (scale = 1, clip = null) => {

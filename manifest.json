@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "pdf-decompiler",
   "display_name": "PDF Decompiler",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Apache-2.0 local-first PDF evidence, cited retrieval, and verifiable claim-gate engine (CLI + Agent Skill + MCP).",
   "author": {
     "name": "Eric Lee (noobieisgod)",

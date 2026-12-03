@@ -41,6 +41,13 @@ async function main() {
                 err.code = 'ocr_unavailable';
                 throw err;
             }
+        } else if (ocrEngine === 'onnx') {
+            const { detectOnnxOcr } = await import('../extract/ocr-onnx-node.mjs');
+            if (!await detectOnnxOcr()) {
+                const err = new Error('ONNX PP-OCR runtime or models are required by the OCR policy but are not available. Install onnxruntime-node and run `pdf-decompiler ocr install`.');
+                err.code = 'ocr_unavailable';
+                throw err;
+            }
         } else {
             const { detectTesseract } = await import('../extract/ocr.mjs');
             if (!detectTesseract()) {

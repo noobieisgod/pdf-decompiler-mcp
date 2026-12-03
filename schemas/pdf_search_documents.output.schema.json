@@ -84,6 +84,15 @@
                       "pageScore": {
                         "type": "number"
                       },
+                      "elementScore": {
+                        "type": "number"
+                      },
+                      "componentScores": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      },
                       "matchedTerms": {
                         "type": "array",
                         "items": {
@@ -360,6 +369,15 @@
                       },
                       "pageScore": {
                         "type": "number"
+                      },
+                      "elementScore": {
+                        "type": "number"
+                      },
+                      "componentScores": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
                       },
                       "matchedTerms": {
                         "type": "array",

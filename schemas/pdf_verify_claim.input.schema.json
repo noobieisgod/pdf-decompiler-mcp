@@ -39,7 +39,6 @@
         "auto",
         "deterministic",
         "jev",
-        "local-onnx",
         "gemini-decisions",
         "openai-compat"
       ]

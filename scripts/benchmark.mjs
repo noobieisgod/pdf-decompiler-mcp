@@ -34,6 +34,20 @@ try {
     const repeatSearchStart = performance.now();
     await manager.search({ ...warm, query: 'Revenue evidence' });
     const repeatSearchMs = performance.now() - repeatSearchStart;
+    const topHit = search.results[0];
+    const citation = topHit?.citation;
+    const citationDocId = citation?.documentId ?? (search.citationDetail === 'compact' ? (search.documentId ?? search._envelopeDocumentId ?? warm.documentId) : undefined);
+    const citationFingerprint = citation?.extractionFingerprint ?? (search.citationDetail === 'compact' ? (search.extractionFingerprint ?? search._envelopeExtractionFingerprint ?? warm.extractionFingerprint) : undefined);
+    const citationCorrect = Boolean(
+        topHit
+        && citation
+        && typeof citation.pageId === 'string'
+        && citation.pageId === `page:${topHit.page}`
+        && typeof citation.elementId === 'string'
+        && citation.elementId.length > 0
+        && citationDocId === warm.documentId
+        && citationFingerprint === warm.extractionFingerprint
+    );
     const output = {
         schemaVersion: 1,
         configuration: { node: process.version, platform: process.platform, arch: process.arch, cacheMode: 'persistent', semantic: false, repetitions: 1 },
@@ -48,8 +62,8 @@ try {
         },
         quality: {
             expectedTopPage: 2,
-            actualTopPage: search.results[0]?.page || null,
-            citationCorrect: search.results[0]?.citation?.documentId === warm.documentId,
+            actualTopPage: topHit?.page || null,
+            citationCorrect,
             extractionComplete: warm.completion.documentComplete,
         },
         claims: 'No comparative performance claim is made by this output.',

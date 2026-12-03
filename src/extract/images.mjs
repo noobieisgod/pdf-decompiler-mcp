@@ -928,8 +928,53 @@ export async function getImagePlacements(pdfjsPage, viewport) {
             pathUncertain = false;
         }
     }
+    const exactUnionCoverage = boxes => {
+        if (!boxes.length) return 0;
+        const clamped = [];
+        const xs = [];
+        for (const box of boxes) {
+            if (!box) continue;
+            const x0 = Math.max(0, Math.min(viewport.width, box.x));
+            const x1 = Math.max(0, Math.min(viewport.width, box.x + box.width));
+            const y0 = Math.max(0, Math.min(viewport.height, box.y));
+            const y1 = Math.max(0, Math.min(viewport.height, box.y + box.height));
+            if (x1 <= x0 || y1 <= y0) continue;
+            clamped.push({ x0, x1, y0, y1 });
+            xs.push(x0, x1);
+        }
+        if (!clamped.length) return 0;
+        xs.sort((a, b) => a - b);
+        let unionArea = 0;
+        for (let i = 0; i < xs.length - 1; i += 1) {
+            const dx = xs[i + 1] - xs[i];
+            if (dx <= 1e-6) continue;
+            const midX = (xs[i] + xs[i + 1]) / 2;
+            const yIntervals = [];
+            for (const rect of clamped) {
+                if (rect.x0 <= midX && rect.x1 >= midX) yIntervals.push([rect.y0, rect.y1]);
+            }
+            if (!yIntervals.length) continue;
+            yIntervals.sort((a, b) => a[0] - b[0]);
+            let curStart = yIntervals[0][0];
+            let curEnd = yIntervals[0][1];
+            let coveredY = 0;
+            for (let j = 1; j < yIntervals.length; j += 1) {
+                if (yIntervals[j][0] <= curEnd) {
+                    curEnd = Math.max(curEnd, yIntervals[j][1]);
+                } else {
+                    coveredY += curEnd - curStart;
+                    curStart = yIntervals[j][0];
+                    curEnd = yIntervals[j][1];
+                }
+            }
+            coveredY += curEnd - curStart;
+            unionArea += dx * coveredY;
+        }
+        return Math.min(1, unionArea / pageArea);
+    };
     const gridCoverage = boxes => {
         if (!boxes.length) return 0;
+        if (boxes.length <= 128) return exactUnionCoverage(boxes);
         const N = 32;
         const grid = new Uint8Array(N * N);
         let filled = 0;

@@ -17,6 +17,7 @@ const FIELD_BOOSTS = Object.freeze({
 });
 
 const pageStatsCache = new WeakMap();
+const pageOccurrences = new WeakMap();
 
 export function tokenize(value) {
     return String(value || '').normalize('NFKC').toLocaleLowerCase('und').match(TOKEN_PATTERN) || [];
@@ -426,8 +427,22 @@ export function searchBm25(index, query, options = {}) {
                 || b.pageScore - a.pageScore
                 || b.pageMatch.bestMatch.score - a.pageMatch.bestMatch.score
                 || a.pageMatch.bestMatch.document.page - b.pageMatch.bestMatch.document.page)
-            .map(({ pageMatch: { bestMatch: { document, positions, matchedTerms, phraseStart, score } }, pageScore }) =>
-                searchResult(index, document, positions, matchedTerms, phraseStart, pageScore, snippetChars, termWeights, { pageScore, elementScore: score }));
+            .map(({ pageMatch, pageScore }) => {
+                const { document, positions, phraseStart, score } = pageMatch.bestMatch;
+                const result = searchResult(
+                    index,
+                    document,
+                    positions,
+                    [...pageMatch.termFreqs.keys()],
+                    phraseStart,
+                    pageScore,
+                    snippetChars,
+                    termWeights,
+                    { pageScore, elementScore: score },
+                );
+                pageOccurrences.set(result, pageMatch.occurrences);
+                return result;
+            });
     }
 
     // Group adjacent elements BEFORE computing excerpts
@@ -440,21 +455,27 @@ export function searchBm25(index, query, options = {}) {
             previous.matchedTerms = [...new Set([...previous.matchedTerms, ...item.matchedTerms])];
             previous.members.push(item);
             previous.lastReadingOrder = item.document.readingOrder;
+            if (item.score > previous.bestMember.score) previous.bestMember = item;
         } else {
-            grouped.push({ ...item, members: [item], lastReadingOrder: item.document.readingOrder });
+            grouped.push({ ...item, bestMember: item, members: [item], lastReadingOrder: item.document.readingOrder });
         }
     }
-    grouped.sort((a, b) => b.score - a.score || a.document.page - b.document.page || a.document.readingOrder - b.document.readingOrder || a.document.id.localeCompare(b.document.id));
+    grouped.sort((a, b) => b.score - a.score
+        || a.bestMember.document.page - b.bestMember.document.page
+        || a.bestMember.document.readingOrder - b.bestMember.document.readingOrder
+        || a.bestMember.document.id.localeCompare(b.bestMember.document.id));
 
     const results = [];
     const seen = new Set();
     for (const group of grouped) {
-        const primary = searchResult(index, group.document, group.positions, group.matchedTerms, group.phraseStart, group.score, snippetChars, termWeights);
+        const anchor = group.bestMember;
+        const primary = searchResult(index, anchor.document, anchor.positions, group.matchedTerms, anchor.phraseStart, group.score, snippetChars, termWeights);
         if (group.members.length > 1) {
             primary.contributingElementIds = group.members.map(m => m.document.id);
             primary.citations = group.members.map(m => m.document.citation);
-            for (let i = 1; i < group.members.length && primary.snippet.length < snippetChars; i += 1) {
+            for (let i = 0; i < group.members.length && primary.snippet.length < snippetChars; i += 1) {
                 const m = group.members[i];
+                if (m === anchor) continue;
                 const part = excerpt(index, m.document, m.positions, m.matchedTerms, m.phraseStart, snippetChars, termWeights);
                 if (!primary.snippet.includes(part)) primary.snippet = `${primary.snippet}\n${part}`.slice(0, snippetChars);
             }
@@ -506,5 +527,15 @@ export function searchBm25AcrossDocuments(indexes, query, options = {}) {
             },
         } : {}),
     };
-    return indexes.flatMap(index => searchBm25(index, query, { ...options, statistics })).sort((a, b) => b.score - a.score);
+    return indexes.flatMap(index => searchBm25(index, query, { ...options, statistics })).sort((a, b) => {
+        if (options.granularity === 'page') {
+            const occDiff = (pageOccurrences.get(b) || 0) - (pageOccurrences.get(a) || 0);
+            if (occDiff) return occDiff;
+        }
+        return b.score - a.score
+            || (b.elementScore ?? 0) - (a.elementScore ?? 0)
+            || a.page - b.page
+            || a.readingOrder - b.readingOrder
+            || a.id.localeCompare(b.id);
+    });
 }

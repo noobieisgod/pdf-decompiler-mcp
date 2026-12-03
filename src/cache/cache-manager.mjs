@@ -70,17 +70,25 @@ export class CacheManager {
             if (process.platform === 'win32') {
                 const aclMarker = path.join(this.root, `.acl-owner-${this.ownerId}`);
                 if (!(await exists(aclMarker))) {
+                    let aclApplied = true;
                     await restrictWindowsDirectory(this.root).catch(error => {
+                        aclApplied = false;
                         if (!this.config.cache.allowSharedRoot) throw new PdfDecompilerError('unsafe_cache_permissions', 'The persistent cache ACL could not be restricted to its owner.', { cause: error.code });
                     });
-                    await fs.writeFile(aclMarker, `${Date.now()}\n`, { mode: 0o600 }).catch(() => {});
+                    if (aclApplied) {
+                        await fs.writeFile(aclMarker, `${Date.now()}\n`, { mode: 0o600 }).catch(() => {});
+                    }
+                    this.permissionStatus = aclApplied ? 'windows-acl-owner-restricted' : 'shared-root-unrestricted';
+                } else {
+                    this.permissionStatus = 'windows-acl-owner-restricted';
                 }
+            } else {
+                const stat = await fs.stat(this.root);
+                if ((stat.mode & 0o077) !== 0 && !this.config.cache.allowSharedRoot) {
+                    throw new PdfDecompilerError('unsafe_cache_permissions', 'Persistent cache permissions are not owner-restricted.');
+                }
+                this.permissionStatus = (stat.mode & 0o077) === 0 ? 'verified-owner-only' : 'shared-root-unrestricted';
             }
-            const stat = await fs.stat(this.root);
-            if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0 && !this.config.cache.allowSharedRoot) {
-                throw new PdfDecompilerError('unsafe_cache_permissions', 'Persistent cache permissions are not owner-restricted.');
-            }
-            this.permissionStatus = process.platform === 'win32' ? 'windows-acl-owner-restricted' : 'verified-owner-only';
         } else {
             const activeRoot = path.join(os.tmpdir(), 'pdf-decompiler-mcp-active', this.ownerId);
             await fs.mkdir(activeRoot, { recursive: true, mode: 0o700 });
@@ -194,33 +202,59 @@ export class CacheManager {
 
     async withLock(documentId, generation, callback, timeoutMs = 10_000) {
         const lock = this.lockPath(documentId, generation);
+        const lockId = randomUUID();
         const deadline = Date.now() + timeoutMs;
         await fs.mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
         while (true) {
             try {
                 const handle = await fs.open(lock, 'wx', 0o600);
-                await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
-                await handle.close();
+                try {
+                    await handle.writeFile(JSON.stringify({ pid: process.pid, lockId, createdAt: Date.now() }));
+                } finally {
+                    await handle.close();
+                }
                 break;
             } catch (error) {
                 if (error.code !== 'EEXIST') throw error;
                 const stale = await fs.readFile(lock, 'utf8').then(JSON.parse, () => null);
-                if (stale && (!processAlive(stale.pid) || Date.now() - stale.createdAt > 60_000)) {
-                    await fs.rm(lock, { force: true });
+                let canReap = false;
+                if (stale && Number.isInteger(stale.pid)) {
+                    // Only reap locks owned by dead processes; never break a live process's lock.
+                    canReap = !processAlive(stale.pid);
+                } else {
+                    // Empty or corrupted lockfile left by a crash between open('wx') and writeFile.
+                    const stat = await fs.stat(lock).catch(() => null);
+                    if (stat && Date.now() - stat.mtimeMs > 5_000) canReap = true;
+                }
+                if (canReap) {
+                    const reapPath = `${lock}.reap-${process.pid}-${randomUUID()}`;
+                    const renamed = await fs.rename(lock, reapPath).then(() => true, () => false);
+                    if (renamed) await fs.rm(reapPath, { force: true }).catch(() => {});
                     continue;
                 }
                 if (Date.now() >= deadline) throw new PdfDecompilerError('cache_locked', 'The document cache is busy.');
                 await new Promise(resolve => setTimeout(resolve, 50));
             }
         }
-        try { return await callback(); } finally { await fs.rm(lock, { force: true }); }
+        try {
+            return await callback();
+        } finally {
+            const current = await fs.readFile(lock, 'utf8').then(JSON.parse, () => null);
+            if (!current || current.lockId === lockId) {
+                await fs.rm(lock, { force: true }).catch(() => {});
+            }
+        }
     }
 
     scheduleEvict() {
-        if (this.mode !== 'persistent' || this._evictTimer) return;
+        if (this.mode !== 'persistent' || this._closed || this._evictTimer) return;
         this._evictTimer = setTimeout(() => {
             this._evictTimer = null;
-            void this.evict().catch(() => {});
+            if (this._closed) return;
+            const run = this.evict().catch(() => {}).finally(() => {
+                if (this._evictPromise === run) this._evictPromise = null;
+            });
+            this._evictPromise = run;
         }, 250);
         this._evictTimer.unref?.();
     }
@@ -248,7 +282,6 @@ export class CacheManager {
             await fs.writeFile(path.join(staging, 'source.pdf'), pdfBytes, { mode: 0o600 });
             const canonicalHash = sha256(await atomicJson(path.join(staging, 'canonical.json'), persistedModel));
             if (bm25) await atomicJson(path.join(staging, 'bm25.json'), bm25);
-            if (semantic) await atomicJson(path.join(staging, 'semantic.json'), semantic);
             const manifest = {
                 version: CANONICAL_FORMAT_VERSION,
                 canonicalFormatVersion: model.canonicalFormatVersion,
@@ -270,6 +303,7 @@ export class CacheManager {
             await fs.rm(this.tombstonePath(model.documentId, model.extractionFingerprint), { force: true });
             return destination;
         });
+        if (semantic) await this.saveSemanticIndex(model.documentId, model.extractionFingerprint, semantic);
         this.scheduleEvict();
         return saved;
     }
@@ -371,7 +405,7 @@ export class CacheManager {
         if (meta && meta.version === 2 && Number.isInteger(meta.dimension) && Array.isArray(meta.documents)) {
             const raw = await fs.readFile(binTarget).catch(() => null);
             const expectedBytes = meta.documents.length * meta.dimension * 4;
-            if (raw && raw.byteLength === expectedBytes) {
+            if (raw && raw.byteLength === expectedBytes && (!meta.binSha256 || sha256(raw) === meta.binSha256)) {
                 const aligned = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
                 const documents = meta.documents.map((doc, idx) => ({
                     ...doc,
@@ -383,35 +417,42 @@ export class CacheManager {
         const root = this.generationPath(documentId, generation);
         const legacy = await fs.readFile(path.join(root, 'semantic.json'), 'utf8').then(JSON.parse, () => null);
         if (legacy && Array.isArray(legacy.documents)) {
-            return {
-                ...legacy,
-                documents: legacy.documents.map(doc => ({
-                    ...doc,
-                    embedding: doc.embedding instanceof Float32Array ? doc.embedding : Float32Array.from(doc.embedding || []),
-                })),
-            };
+            const expectedDim = legacy.dimension || legacy.model?.dimension || 384;
+            const documents = [];
+            for (const doc of legacy.documents) {
+                const vec = doc.embedding instanceof Float32Array
+                    ? doc.embedding
+                    : Array.isArray(doc.embedding) ? Float32Array.from(doc.embedding) : null;
+                if (!vec || vec.length !== expectedDim) return null;
+                documents.push({ ...doc, embedding: vec });
+            }
+            return { ...legacy, dimension: expectedDim, documents };
         }
         return null;
     }
 
     async saveSemanticIndex(documentId, generation, semantic) {
         if (!(await this.generationExists(documentId, generation))) throw new PdfDecompilerError('cache_generation_missing', 'The extraction generation is unavailable.');
-        const metaTarget = this.semanticPath(documentId, generation);
-        if (await exists(metaTarget)) return;
-        const binTarget = this.semanticBinaryPath(documentId, generation);
-        const docs = semantic.documents || [];
-        const dimension = semantic.dimension || docs[0]?.embedding?.length || semantic.model?.dimension || 384;
-        const packed = new Float32Array(docs.length * dimension);
-        const metaDocs = docs.map((doc, idx) => {
-            const { embedding, ...rest } = doc;
-            if (embedding?.length === dimension) packed.set(embedding, idx * dimension);
-            return rest;
+        return this.withLock(documentId, `${generation}-semantic`, async () => {
+            const metaTarget = this.semanticPath(documentId, generation);
+            if (await exists(metaTarget)) return;
+            const binTarget = this.semanticBinaryPath(documentId, generation);
+            const docs = semantic.documents || [];
+            const dimension = semantic.dimension || docs[0]?.embedding?.length || semantic.model?.dimension || 384;
+            const packed = new Float32Array(docs.length * dimension);
+            const metaDocs = docs.map((doc, idx) => {
+                const { embedding, ...rest } = doc;
+                if (embedding?.length === dimension) packed.set(embedding, idx * dimension);
+                return rest;
+            });
+            const binBytes = Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+            const binSha256 = sha256(binBytes);
+            await fs.mkdir(path.dirname(binTarget), { recursive: true, mode: 0o700 });
+            const tempBin = `${binTarget}.${process.pid}.${randomUUID()}.tmp`;
+            await fs.writeFile(tempBin, binBytes, { mode: 0o600 });
+            await fs.rename(tempBin, binTarget);
+            await atomicJson(metaTarget, { version: 2, model: semantic.model, dimension, binSha256, documents: metaDocs });
         });
-        await fs.mkdir(path.dirname(binTarget), { recursive: true, mode: 0o700 });
-        const tempBin = `${binTarget}.${process.pid}.${randomUUID()}.tmp`;
-        await fs.writeFile(tempBin, Buffer.from(packed.buffer), { mode: 0o600 });
-        await fs.rename(tempBin, binTarget);
-        await atomicJson(metaTarget, { version: 2, model: semantic.model, dimension, documents: metaDocs });
     }
 
     async loadBm25Index(documentId, generation) {
@@ -433,7 +474,8 @@ export class CacheManager {
             throw new PdfDecompilerError('cache_generation_missing', 'The extraction generation is unavailable.');
         }
         const target = this.derivedPath(asset.documentId, asset.extractionFingerprint, asset.id);
-        if (!(await exists(target))) {
+        await this.withLock(asset.documentId, `${asset.extractionFingerprint}-derived-${sha256(asset.id).slice(0, 12)}`, async () => {
+            if (await exists(target)) return;
             const binaryPath = this.derivedBinaryPath(asset.documentId, asset.extractionFingerprint, asset.id, asset.mimeType);
             await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
             if (asset.data) {
@@ -443,7 +485,7 @@ export class CacheManager {
             }
             const { data: _data, ...meta } = asset;
             await atomicJson(target, { ...meta, binaryFile: path.basename(binaryPath) });
-        }
+        });
         return target;
     }
 
@@ -566,9 +608,14 @@ export class CacheManager {
     }
 
     async close() {
+        this._closed = true;
         if (this._evictTimer) {
             clearTimeout(this._evictTimer);
             this._evictTimer = null;
+        }
+        if (this._evictPromise) {
+            await this._evictPromise.catch(() => {});
+            this._evictPromise = null;
         }
         for (const leaseId of [...this.leases.keys()]) await this.releaseLease(leaseId);
         if (this.mode !== 'persistent') await fs.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

@@ -1,6 +1,6 @@
 {
     "name": "pdf-decompiler",
-    "version": "4.0.0",
+    "version": "4.0.1",
     "private": false,
     "type": "module",
     "description": "Apache-2.0 local-first PDF evidence, retrieval, and verifiable claim-gate engine (CLI + Agent Skill + MCP)",
@@ -31,8 +31,8 @@
         "./verify": "./src/verify/index.mjs"
     },
     "bin": {
-        "pdf-decompiler": "./src/index.mjs",
-        "pdf-decompiler-mcp": "./src/index.mjs"
+        "pdf-decompiler": "src/index.mjs",
+        "pdf-decompiler-mcp": "src/index.mjs"
     },
     "files": [
         "src",
@@ -85,8 +85,9 @@
         "audit": "npm audit --audit-level=high"
     },
     "dependencies": {
-        "@hyzyla/pdfium": "^3.0.0",
+        "@hyzyla/pdfium": "3.0.0",
         "@modelcontextprotocol/server": "2.4.0",
+        "@napi-rs/canvas": "0.1.97",
         "pdfjs-dist": "5.5.207",
         "zod": "4.6.7"
     },
@@ -94,15 +95,15 @@
         "@anthropic-ai/mcpb": "2.1.2",
         "@modelcontextprotocol/client": "2.4.0"
     },
-    "optionalDependencies": {
-        "@napi-rs/canvas": "0.1.97",
-        "onnxruntime-node": "^1.31.1"
-    },
     "peerDependencies": {
-        "@huggingface/transformers": "4.2.0"
+        "@huggingface/transformers": "4.2.0",
+        "onnxruntime-node": "^1.31.1"
     },
     "peerDependenciesMeta": {
         "@huggingface/transformers": {
+            "optional": true
+        },
+        "onnxruntime-node": {
             "optional": true
         }
     },

@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { parseArgs as nodeParseArgs } from 'node:util';
 import { loadConfig } from '../config/runtime.mjs';
+import { sha256 } from '../core/crypto.mjs';
 import { installOnnxOcrModels } from '../extract/ocr-models.mjs';
 import { DocumentManager } from '../runtime/document-manager.mjs';
 import { verifyAttestation } from '../verify/attestation.mjs';
@@ -9,59 +11,176 @@ export const CLI_SUBCOMMANDS = new Set([
     'setup', 'inspect', 'search', 'read', 'table', 'crop', 'verify', 'gate', 'ocr',
 ]);
 
-function parseFlagArgs(argv) {
-    const positional = [];
-    const flags = {};
-    for (let i = 0; i < argv.length; i += 1) {
-        const arg = argv[i];
-        if (arg.startsWith('--')) {
-            const eq = arg.indexOf('=');
-            if (eq !== -1) {
-                flags[arg.slice(2, eq)] = arg.slice(eq + 1);
-            } else if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
-                flags[arg.slice(2)] = argv[++i];
-            } else {
-                flags[arg.slice(2)] = true;
-            }
-        } else {
-            positional.push(arg);
-        }
+const VALID_CLIENTS = new Set(['claude-code', 'claude-desktop', 'cursor', 'codex', 'vscode']);
+const VALID_CACHE_MODES = new Set(['persistent', 'ephemeral', 'none']);
+const VALID_VERIFY_PROVIDERS = new Set(['auto', 'deterministic', 'jev', 'gemini-decisions', 'openai-compat']);
+
+const COMMON_FILE_OPTIONS = {
+    'cache-mode': { type: 'string' },
+    'allow-remote': { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false },
+};
+
+const SUBCOMMAND_OPTIONS = {
+    setup: {
+        client: { type: 'string' },
+        'allow-root': { type: 'string' },
+    },
+    ocr: {
+        dir: { type: 'string' },
+    },
+    gate: {
+        input: { type: 'string' },
+        key: { type: 'string' },
+        claim: { type: 'string' },
+        'max-age-ms': { type: 'string' },
+        'allow-unsigned': { type: 'boolean', default: false },
+        strict: { type: 'boolean', default: false },
+        json: { type: 'boolean', default: false },
+    },
+    inspect: {
+        ...COMMON_FILE_OPTIONS,
+    },
+    search: {
+        ...COMMON_FILE_OPTIONS,
+        query: { type: 'string' },
+        page: { type: 'boolean', default: false },
+        phrase: { type: 'boolean', default: false },
+        compact: { type: 'boolean', default: false },
+        recursive: { type: 'boolean', default: false },
+    },
+    read: {
+        ...COMMON_FILE_OPTIONS,
+        pages: { type: 'string' },
+        markdown: { type: 'boolean', default: false },
+        compact: { type: 'boolean', default: false },
+        full: { type: 'boolean', default: false },
+    },
+    table: {
+        ...COMMON_FILE_OPTIONS,
+        element: { type: 'string' },
+        compact: { type: 'boolean', default: false },
+        full: { type: 'boolean', default: false },
+    },
+    crop: {
+        ...COMMON_FILE_OPTIONS,
+        page: { type: 'string' },
+        bbox: { type: 'string' },
+        format: { type: 'string' },
+        'max-dim': { type: 'string' },
+        out: { type: 'string' },
+    },
+    verify: {
+        ...COMMON_FILE_OPTIONS,
+        claim: { type: 'string' },
+        elements: { type: 'string' },
+        provider: { type: 'string' },
+        'verify-provider': { type: 'string' },
+        'allow-remote-verify': { type: 'boolean', default: false },
+        threshold: { type: 'string' },
+        strict: { type: 'boolean', default: false },
+    },
+};
+
+function parseSubcommandArgs(subcommand, argv) {
+    const options = SUBCOMMAND_OPTIONS[subcommand];
+    if (!options) {
+        throw new Error(`Unknown CLI subcommand: ${subcommand}`);
     }
-    return { positional, flags };
+    const { values, positionals } = nodeParseArgs({
+        args: argv,
+        options,
+        allowPositionals: true,
+        strict: true,
+    });
+    return { positional: positionals, flags: values };
 }
 
 function parsePagesSpec(spec) {
-    if (!spec) return undefined;
+    if (spec === undefined) return undefined;
+    const raw = String(spec).trim();
+    if (!raw) {
+        throw new Error('--pages requires a positive page number or range (e.g. 1 or 1,3-5).');
+    }
     const pages = new Set();
-    for (const part of String(spec).split(',')) {
+    for (const part of raw.split(',')) {
         const trimmed = part.trim();
-        if (!trimmed) continue;
+        if (!trimmed) {
+            throw new Error(`Invalid empty segment in --pages "${spec}".`);
+        }
         const range = /^(\d+)-(\d+)$/.exec(trimmed);
         if (range) {
             const start = Number(range[1]);
             const end = Number(range[2]);
+            if (start < 1 || end < 1) {
+                throw new Error(`Invalid --pages range "${trimmed}": page numbers must be >= 1.`);
+            }
             for (let p = Math.min(start, end); p <= Math.max(start, end); p += 1) pages.add(p);
         } else if (/^\d+$/.test(trimmed)) {
-            pages.add(Number(trimmed));
+            const p = Number(trimmed);
+            if (p < 1) {
+                throw new Error(`Invalid --pages value "${trimmed}": page numbers must be >= 1.`);
+            }
+            pages.add(p);
+        } else {
+            throw new Error(`Invalid --pages value "${trimmed}". Expected positive integers or ranges like 1,3-5.`);
         }
     }
-    return pages.size ? [...pages].sort((a, b) => a - b) : undefined;
+    if (!pages.size) {
+        throw new Error(`Invalid --pages value "${spec}".`);
+    }
+    return [...pages].sort((a, b) => a - b);
 }
 
 function parseBboxSpec(spec) {
-    if (!spec) return undefined;
-    const parts = String(spec).split(',').map(Number);
+    if (spec === undefined) return undefined;
+    const parts = String(spec).split(',').map(s => s.trim()).map(Number);
     if (parts.length !== 4 || parts.some(n => !Number.isFinite(n))) {
-        throw new Error('--bbox requires four numbers: x,y,width,height');
+        throw new Error('--bbox requires four finite numbers: x,y,width,height');
     }
-    return { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
+    const [x, y, width, height] = parts;
+    if (x < 0 || y < 0 || width <= 0 || height <= 0) {
+        throw new Error('--bbox requires x >= 0, y >= 0, width > 0, and height > 0.');
+    }
+    return { x, y, width, height };
 }
 
-async function withManagerForFile(pdfPath, callback) {
-    const resolved = path.resolve(pdfPath);
+function parseThreshold(raw) {
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0.5 || value > 0.99) {
+        throw new Error('--threshold must be a finite number between 0.5 and 0.99.');
+    }
+    return value;
+}
+
+function parseMaxAgeMs(raw) {
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) {
+        throw new Error('--max-age-ms must be a finite non-negative number.');
+    }
+    return value;
+}
+
+async function withManagerForFile(pdfArg, flags, callback) {
+    const isHttps = /^https:\/\//i.test(pdfArg);
+    const isHttp = /^http:\/\//i.test(pdfArg);
+    if (isHttp) {
+        throw new Error('Insecure http:// URLs are not supported; pass an https:// URL with --allow-remote.');
+    }
+    if (isHttps && !flags['allow-remote']) {
+        throw new Error('Remote HTTPS PDFs require --allow-remote.');
+    }
+    const cacheMode = flags['cache-mode'] || 'persistent';
+    if (!VALID_CACHE_MODES.has(cacheMode)) {
+        throw new Error('--cache-mode must be persistent, ephemeral, or none.');
+    }
+    const resolved = isHttps ? pdfArg : path.resolve(pdfArg);
     const config = loadConfig({
-        allowRoots: [path.dirname(resolved)],
-        cacheMode: 'ephemeral',
+        allowRoots: isHttps ? [] : [path.dirname(resolved)],
+        cacheMode,
+        ...(flags['allow-remote-verify'] ? { verifyAllowRemote: true } : {}),
     });
     const manager = await new DocumentManager(config).init();
     try {
@@ -72,6 +191,21 @@ async function withManagerForFile(pdfPath, callback) {
 }
 
 function buildSetupSnippet(client, allowRoot) {
+    if (client === 'vscode') {
+        const args = ['-y', 'pdf-decompiler', '--mcp'];
+        if (allowRoot) {
+            args.push('--allow-root', path.resolve(allowRoot));
+        }
+        return JSON.stringify({
+            servers: {
+                'pdf-decompiler': {
+                    type: 'stdio',
+                    command: 'npx',
+                    args,
+                },
+            },
+        }, null, 2);
+    }
     const root = path.resolve(allowRoot || process.cwd());
     const baseEntry = {
         command: 'npx',
@@ -91,10 +225,13 @@ function buildSetupSnippet(client, allowRoot) {
 }
 
 export async function runCliCommand(subcommand, rest) {
-    const { positional, flags } = parseFlagArgs(rest);
+    const { positional, flags } = parseSubcommandArgs(subcommand, rest);
 
     if (subcommand === 'setup') {
         const client = String(flags.client || 'claude-desktop').toLowerCase();
+        if (!VALID_CLIENTS.has(client)) {
+            throw new Error(`Unsupported --client "${client}". Expected one of: ${[...VALID_CLIENTS].join(', ')}.`);
+        }
         const snippet = buildSetupSnippet(client, flags['allow-root'] || positional[0]);
         process.stdout.write(`${snippet}\n`);
         return 0;
@@ -119,12 +256,42 @@ export async function runCliCommand(subcommand, rest) {
                 process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
             });
         const secret = flags.key || process.env.PDF_DECOMPILER_ATTESTATION_KEY || '';
+        const allowUnsigned = Boolean(flags['allow-unsigned']);
+        if (!secret && !allowUnsigned) {
+            throw new Error('PDF_DECOMPILER_ATTESTATION_KEY (or --key) is required for `gate` verification. Pass --allow-unsigned only for local unsigned checks.');
+        }
+        const maxAgeMs = parseMaxAgeMs(flags['max-age-ms']);
         const parsed = JSON.parse(raw);
-        const list = Array.isArray(parsed) ? parsed : [parsed];
-        const results = list.map(att => secret
-            ? verifyAttestation(att, secret, { requireSupported: true })
-            : { valid: att?.verdict === 'supported', reason: att?.verdict === 'supported' ? null : `verdict_${att?.verdict || 'missing'}`, verdict: att?.verdict || null });
-        const allValid = results.every(r => r.valid);
+        const unwrap = item => item?.attestation ?? item?.data?.attestation ?? item;
+        const list = (Array.isArray(parsed) ? parsed : [parsed]).map(unwrap);
+        const verifyOpts = {
+            requireSupported: true,
+            ...(flags.claim !== undefined ? { claim: flags.claim } : {}),
+            ...(maxAgeMs !== undefined ? { maxAgeMs } : {}),
+        };
+        const results = list.map(att => {
+            if (secret) {
+                return verifyAttestation(att, secret, verifyOpts);
+            }
+            if (!att || typeof att !== 'object') {
+                return { valid: false, reason: 'missing_attestation', verdict: null };
+            }
+            if (flags.claim !== undefined && sha256(String(flags.claim).trim()) !== att.claimSha256) {
+                return { valid: false, reason: 'claim_mismatch', verdict: att.verdict || null };
+            }
+            if (maxAgeMs !== undefined) {
+                const issuedMs = typeof att.issuedAt === 'string' ? Date.parse(att.issuedAt) : NaN;
+                if (!Number.isFinite(issuedMs) || (Date.now() - issuedMs) > maxAgeMs) {
+                    return { valid: false, reason: 'attestation_expired', verdict: att.verdict || null };
+                }
+            }
+            return {
+                valid: att.verdict === 'supported',
+                reason: att.verdict === 'supported' ? null : `verdict_${att.verdict || 'missing'}`,
+                verdict: att.verdict || null,
+            };
+        });
+        const allValid = results.length > 0 && results.every(r => r.valid);
         process.stdout.write(`${JSON.stringify({ ok: allValid, results }, null, 2)}\n`);
         return allValid ? 0 : 2;
     }
@@ -135,7 +302,7 @@ export async function runCliCommand(subcommand, rest) {
     }
 
     if (subcommand === 'inspect') {
-        const info = await withManagerForFile(pdfArg, (manager, source) => manager.documentInfo({ source }));
+        const info = await withManagerForFile(pdfArg, flags, (manager, source) => manager.documentInfo({ source }));
         if (flags.json) {
             process.stdout.write(`${JSON.stringify(info, null, 2)}\n`);
         } else {
@@ -153,7 +320,7 @@ export async function runCliCommand(subcommand, rest) {
     if (subcommand === 'search') {
         const query = positional.slice(1).join(' ') || flags.query;
         if (!query) throw new Error('Usage: pdf-decompiler search <pdf> <query> [--page] [--phrase] [--json]');
-        const res = await withManagerForFile(pdfArg, (manager, source) => manager.search({
+        const res = await withManagerForFile(pdfArg, flags, (manager, source) => manager.search({
             source,
             query,
             strategy: flags.phrase ? 'phrase' : 'full_text',
@@ -174,13 +341,14 @@ export async function runCliCommand(subcommand, rest) {
     if (subcommand === 'read') {
         const pages = parsePagesSpec(flags.pages) || [1];
         const outputFormat = flags.markdown ? 'markdown' : 'structured';
-        const res = await withManagerForFile(pdfArg, (manager, source) => manager.getPages({
+        const compact = Boolean(flags.compact) && !flags.full;
+        const res = await withManagerForFile(pdfArg, flags, (manager, source) => manager.getPages({
             source,
             pages,
             mode: 'text',
             outputFormat,
-            ...(flags.compact && outputFormat === 'structured' ? { detail: 'compact' } : {}),
-            ...(flags.compact && outputFormat === 'markdown' ? { citationDetail: 'compact' } : {}),
+            ...(compact && outputFormat === 'structured' ? { detail: 'compact' } : {}),
+            ...(compact && outputFormat === 'markdown' ? { citationDetail: 'compact' } : {}),
         }));
         if (flags.json || outputFormat === 'structured') {
             process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
@@ -192,26 +360,41 @@ export async function runCliCommand(subcommand, rest) {
 
     if (subcommand === 'table') {
         const elementId = positional[1] || flags.element;
-        if (!elementId) throw new Error('Usage: pdf-decompiler table <pdf> <elementId> [--compact] [--json]');
-        const res = await withManagerForFile(pdfArg, (manager, source) => manager.getElement({
+        if (!elementId) throw new Error('Usage: pdf-decompiler table <pdf> <elementId> [--compact|--full] [--json]');
+        const tableDetail = flags.compact && !flags.full ? 'compact' : 'full';
+        const res = await withManagerForFile(pdfArg, flags, (manager, source) => manager.getElement({
             source,
             elementId,
-            tableDetail: flags.compact ? 'compact' : 'full',
+            tableDetail,
         }));
         process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
         return 0;
     }
 
     if (subcommand === 'crop') {
-        const page = Number(positional[1] || flags.page || 1);
+        const rawPage = positional[1] ?? flags.page ?? '1';
+        const page = Number(rawPage);
+        if (!Number.isInteger(page) || page < 1) {
+            throw new Error(`Invalid page number "${rawPage}" for crop; expected a positive integer >= 1.`);
+        }
         const bbox = parseBboxSpec(flags.bbox);
-        const format = flags.format === 'jpeg' ? 'jpeg' : 'png';
-        const asset = await withManagerForFile(pdfArg, (manager, source) => manager.renderPage({
+        const format = flags.format === undefined ? 'png' : flags.format;
+        if (!['png', 'jpeg'].includes(format)) {
+            throw new Error(`Invalid --format "${format}" for crop; expected png or jpeg.`);
+        }
+        let maxDimension = 1200;
+        if (flags['max-dim'] !== undefined) {
+            maxDimension = Number(flags['max-dim']);
+            if (!Number.isInteger(maxDimension) || maxDimension < 64 || maxDimension > 4096) {
+                throw new Error('--max-dim must be an integer between 64 and 4096.');
+            }
+        }
+        const asset = await withManagerForFile(pdfArg, flags, (manager, source) => manager.renderPage({
             source,
             page,
             ...(bbox ? { bbox } : {}),
             format,
-            maxDimension: Number(flags['max-dim']) || 1200,
+            maxDimension,
         }));
         const outFile = path.resolve(flags.out || `crop-p${page}.${format === 'jpeg' ? 'jpg' : 'png'}`);
         await fs.writeFile(outFile, Buffer.from(asset.data, 'base64'));
@@ -223,14 +406,21 @@ export async function runCliCommand(subcommand, rest) {
         const claim = flags.claim;
         const elementIds = String(flags.elements || '').split(',').map(s => s.trim()).filter(Boolean);
         if (!claim || !elementIds.length) {
-            throw new Error('Usage: pdf-decompiler verify <pdf> --claim "..." --elements id1,id2 [--provider auto|deterministic|jev]');
+            throw new Error('Usage: pdf-decompiler verify <pdf> --claim "..." --elements id1,id2 [--verify-provider auto|deterministic|jev|gemini-decisions|openai-compat] [--allow-remote-verify] [--threshold 0.75]');
         }
-        const res = await withManagerForFile(pdfArg, (manager, source) => manager.verifyClaim({
+        const provider = flags['verify-provider'] || flags.provider || 'auto';
+        if (!VALID_VERIFY_PROVIDERS.has(provider)) {
+            throw new Error(`Unsupported verification provider "${provider}". Expected one of: ${[...VALID_VERIFY_PROVIDERS].join(', ')}.`);
+        }
+        const threshold = parseThreshold(flags.threshold);
+        const allowRemoteVerify = Boolean(flags['allow-remote-verify']);
+        const res = await withManagerForFile(pdfArg, flags, (manager, source) => manager.verifyClaim({
             source,
             claim,
             elementIds,
-            provider: flags.provider || 'auto',
-            ...(flags.threshold ? { threshold: Number(flags.threshold) } : {}),
+            provider,
+            ...(threshold !== undefined ? { threshold } : {}),
+            ...(allowRemoteVerify ? { _providerOptions: { allowRemote: true } } : {}),
         }));
         process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
         return res.verdict === 'supported' ? 0 : 2;

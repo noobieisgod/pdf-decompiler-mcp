@@ -21,6 +21,7 @@ export const MODEL = Object.freeze({
 const EMBEDDING_BATCH_SIZE = 32;
 
 function dot(a, b) {
+    if (!a || !b || a.length !== b.length || a.length === 0) return NaN;
     let sum = 0;
     for (let index = 0; index < a.length; index += 1) sum += a[index] * b[index];
     return sum;
@@ -86,7 +87,7 @@ export async function searchSemantic(index, query, embedder, options = {}) {
         if (pageSet && !pageSet.has(document.page)) continue;
         if (typeSet && !typeSet.has(document.type)) continue;
         const score = dot(queryEmbedding, document.embedding);
-        if (score < minScore) continue;
+        if (!Number.isFinite(score) || score < minScore) continue;
         results.push({
             id: document.id,
             page: document.page,
@@ -107,7 +108,9 @@ export function reciprocalRankFusion(rankings, k = 60) {
     const combined = new Map();
     const memberToCanonical = new Map();
     for (const ranking of rankings) {
-        ranking.forEach((item, index) => {
+        const seenInRanking = new Set();
+        for (let index = 0; index < ranking.length; index += 1) {
+            const item = ranking[index];
             const members = item.contributingElementIds?.length ? item.contributingElementIds : [item.id];
             let key = item.id;
             for (const memberId of members) {
@@ -116,13 +119,25 @@ export function reciprocalRankFusion(rankings, k = 60) {
                     break;
                 }
             }
+            if (seenInRanking.has(key)) continue;
+            seenInRanking.add(key);
+            const itemCitations = item.citations || (item.citation ? [item.citation] : []);
             const current = combined.get(key) || {
                 ...item,
                 score: 0,
                 componentScores: [],
-                citations: [...(item.citations || (item.citation ? [item.citation] : []))],
-                contributingElementIds: [...members],
+                citations: [],
+                contributingElementIds: [],
             };
+            const existingCitations = new Set(current.citations.map(c => `${c.pageId}:${c.elementId}`));
+            for (const c of itemCitations) {
+                if (!c) continue;
+                const citationKey = `${c.pageId}:${c.elementId}`;
+                if (!existingCitations.has(citationKey)) {
+                    existingCitations.add(citationKey);
+                    current.citations.push(c);
+                }
+            }
             current.score += 1 / (k + index + 1);
             current.componentScores.push(item.score);
             for (const memberId of members) {
@@ -134,7 +149,7 @@ export function reciprocalRankFusion(rankings, k = 60) {
                 current.snippet = item.snippet;
             }
             combined.set(key, current);
-        });
+        }
     }
     return [...combined.values()].sort((a, b) => b.score - a.score || a.page - b.page || a.readingOrder - b.readingOrder || a.id.localeCompare(b.id));
 }

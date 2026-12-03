@@ -105,15 +105,16 @@ function findConnectedBoxes(probMap, w, h, thresh = 0.3, minScore = 0.5) {
             if (count < 8 || bw < 3 || bh < 3) continue;
             const score = sumProb / count;
             if (score < minScore) continue;
-            // DBNet unclip expansion
+            // DBNet unclip expansion (bounded vertical pad to prevent bleeding into adjacent lines)
             const area = bw * bh;
             const perimeter = 2 * (bw + bh);
             const pad = Math.max(2, (area * 1.5) / Math.max(1, perimeter));
+            const padY = Math.min(12, pad * 0.8);
             boxes.push({
                 x0: Math.max(0, minX - pad),
-                y0: Math.max(0, minY - pad * 0.8),
+                y0: Math.max(0, minY - padY),
                 x1: Math.min(w, maxX + pad),
-                y1: Math.min(h, maxY + pad * 0.8),
+                y1: Math.min(h, maxY + padY),
                 score,
             });
         }
@@ -221,13 +222,32 @@ async function main() {
                 x1: b.x1 * scaleX,
                 y1: b.y1 * scaleY,
             }))
-            .sort((a, b) => (Math.abs(a.y0 - b.y0) > 12 ? a.y0 - b.y0 : a.x0 - b.x0));
+            .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+        // Group into visual rows using transitive y-clustering, then sort each row left-to-right
+        const orderedBoxes = [];
+        let currentRow = [];
+        let rowAnchorY = -Infinity;
+        for (const box of mappedBoxes) {
+            if (!currentRow.length || Math.abs(box.y0 - rowAnchorY) <= 12) {
+                if (!currentRow.length) rowAnchorY = box.y0;
+                currentRow.push(box);
+            } else {
+                currentRow.sort((a, b) => a.x0 - b.x0);
+                orderedBoxes.push(...currentRow);
+                currentRow = [box];
+                rowAnchorY = box.y0;
+            }
+        }
+        if (currentRow.length) {
+            currentRow.sort((a, b) => a.x0 - b.x0);
+            orderedBoxes.push(...currentRow);
+        }
 
         const lines = [];
-        for (const box of mappedBoxes) {
+        for (const box of orderedBoxes) {
             const crop = cropRgba(rgba, width, height, box.x0, box.y0, box.x1, box.y1);
             const recH = 48;
-            const recW = Math.max(16, Math.min(640, Math.round((crop.width / Math.max(1, crop.height)) * recH)));
+            const recW = Math.max(16, Math.min(2048, Math.round((crop.width / Math.max(1, crop.height)) * recH)));
             const recRgb = resizeRgbaBilinear(crop.data, crop.width, crop.height, recW, recH);
             const recPlane = recH * recW;
             const recData = new Float32Array(3 * recPlane);
@@ -258,22 +278,36 @@ async function main() {
 
     process.stdout.write(`${JSON.stringify({ ready: true })}\n`);
     const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-    rl.on('line', async line => {
+    let inFlight = Promise.resolve();
+    rl.on('line', line => {
         if (!line.trim()) return;
         rl.pause();
-        let req;
-        try {
-            req = JSON.parse(line);
-            const rgba = req.rgbaPath ? fs.readFileSync(req.rgbaPath) : Buffer.from(req.rgbaBase64, 'base64');
-            const lines = await recognize({ width: req.width, height: req.height, rgba });
-            process.stdout.write(`${JSON.stringify({ id: req.id, ok: true, lines })}\n`);
-        } catch (error) {
-            process.stdout.write(`${JSON.stringify({ id: req?.id ?? null, ok: false, error: error?.message || String(error) })}\n`);
-        } finally {
-            rl.resume();
-        }
+        inFlight = inFlight.then(async () => {
+            let req;
+            try {
+                req = JSON.parse(line);
+                const width = Number(req.width);
+                const height = Number(req.height);
+                if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+                    throw new Error('Invalid image dimensions for ONNX PP-OCR');
+                }
+                const rgba = req.rgbaPath ? fs.readFileSync(req.rgbaPath) : Buffer.from(req.rgbaBase64 || '', 'base64');
+                const expectedBytes = width * height * 4;
+                if (rgba.length < expectedBytes) {
+                    throw new Error(`RGBA buffer too short (${rgba.length} < ${expectedBytes})`);
+                }
+                const lines = await recognize({ width, height, rgba });
+                process.stdout.write(`${JSON.stringify({ id: req.id, ok: true, lines })}\n`);
+            } catch (error) {
+                process.stdout.write(`${JSON.stringify({ id: req?.id ?? null, ok: false, error: error?.message || String(error) })}\n`);
+            } finally {
+                rl.resume();
+            }
+        });
     });
-    rl.on('close', () => process.exit(0));
+    rl.on('close', () => {
+        void inFlight.finally(() => process.exit(0));
+    });
 }
 
 main().catch(error => {

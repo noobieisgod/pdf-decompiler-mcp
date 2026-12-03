@@ -363,7 +363,13 @@ function mergeCurrencyOnlyColumns(rows, cells) {
             }
         }
         if (nonEmpty >= 1 && symCount / nonEmpty >= 0.85 && rightNumMatches >= 1) {
-            const hasSpans = cells?.some(row => (row[c]?.columnSpan ?? 1) > 1 || (row[c + 1]?.columnSpan ?? 1) > 1);
+            const hasSpans = cells?.some(row => {
+                if ((row[c]?.columnSpan ?? 1) > 1 || (row[c + 1]?.columnSpan ?? 1) > 1) return true;
+                for (let prevCol = 0; prevCol < c; prevCol += 1) {
+                    if ((row[prevCol]?.columnSpan ?? 1) > (c - prevCol)) return true;
+                }
+                return false;
+            });
             if (!hasSpans) mergeIntoRight.add(c);
         }
     }

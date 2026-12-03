@@ -64,10 +64,10 @@ test('CLI inspect, search, read, crop, verify, setup, and doctor work end-to-end
     assert.equal(cropMeta.mimeType, 'image/png');
     assert.ok((await fs.stat(cropOut)).size > 500);
 
-    // verify (deterministic)
+    // verify (deterministic — non-tautological assertion)
     const verify = await runCli(['verify', SAMPLE_PDF, '--claim', searchData.results[0].snippet.slice(0, 120), '--elements', firstId, '--provider', 'deterministic']);
-    assert.ok([0, 2].includes(verify.code));
+    assert.equal(verify.code, 0, verify.stderr);
     const verifyData = JSON.parse(verify.stdout);
-    assert.ok(['supported', 'unsubstantiated', 'contradicted'].includes(verifyData.verdict));
+    assert.equal(verifyData.verdict, 'supported');
     assert.equal(verifyData.attestation.algorithm, 'HMAC-SHA256');
 });

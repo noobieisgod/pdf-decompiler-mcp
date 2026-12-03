@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
+import { PDFiumLibrary } from '@hyzyla/pdfium';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { loadConfig } from './config/runtime.mjs';
-import { missingTesseractLanguages } from './extract/ocr.mjs';
-import { detectOnnxOcr } from './extract/ocr-onnx-node.mjs';
+import { detectTesseract, missingTesseractLanguages } from './extract/ocr.mjs';
+import { resolveOnnxOcrModels } from './extract/ocr-models.mjs';
+import { detectOnnxOcr, hasOnnxRuntimeNode } from './extract/ocr-onnx-node.mjs';
 import { detectRapidOcr } from './extract/ocr-rapidocr.mjs';
 import { DocumentManager } from './runtime/document-manager.mjs';
 import { createServer } from './server/create-server.mjs';
@@ -18,7 +20,9 @@ export function parseArgs(args) {
     const listOptions = new Map([['--allow-root', 'allowRoots'], ['--deny-root', 'denyRoots']]);
     for (let index = 0; index < args.length; index += 1) {
         const option = args[index];
-        if (listOptions.has(option)) {
+        if (option === '--mcp' || option === 'mcp') {
+            continue;
+        } else if (listOptions.has(option)) {
             const key = listOptions.get(option);
             overrides[key] ||= [];
             while (args[index + 1] && !args[index + 1].startsWith('--')) overrides[key].push(args[++index]);
@@ -33,7 +37,7 @@ export function parseArgs(args) {
             if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-languages requires Tesseract language codes');
             overrides.ocrLanguages = args[++index];
         } else if (option === '--ocr-engine') {
-            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-engine requires tesseract or rapidocr');
+            if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--ocr-engine requires tesseract|rapidocr|onnx');
             overrides.ocrEngine = args[++index];
         } else if (option === '--rapidocr-python') {
             if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('--rapidocr-python requires a Python executable path');
@@ -45,6 +49,8 @@ export function parseArgs(args) {
             overrides.unrestrictedLocalAccess = true;
         } else if (option === '--allow-unc') {
             overrides.allowUnc = true;
+        } else if (option === '--allow-remote-verify') {
+            overrides.verifyAllowRemote = true;
         } else if (option === '--debug') {
             overrides.debug = true;
         } else {
@@ -104,6 +110,48 @@ export async function runDoctor(overrides = {}) {
     } finally {
         await manager?.close().catch(() => {});
     }
+
+    try {
+        await PDFiumLibrary.init();
+        checks.push({ name: 'pdfium', status: 'pass', detail: 'PDFium WASM runtime initialized' });
+    } catch {
+        checks.push({ name: 'pdfium', status: 'warn', detail: 'PDFium WASM runtime unavailable' });
+    }
+
+    const typesafeKeySet = Boolean(process.env.TYPESAFE_API_KEY);
+    checks.push({
+        name: 'typesafe_api_key',
+        status: 'pass',
+        detail: `TYPESAFE_API_KEY set=${typesafeKeySet}`,
+    });
+
+    const attestationKeySet = Boolean(process.env.PDF_DECOMPILER_ATTESTATION_KEY);
+    checks.push({
+        name: 'attestation_key',
+        status: 'pass',
+        detail: `PDF_DECOMPILER_ATTESTATION_KEY set=${attestationKeySet}`,
+    });
+
+    const tesseractAvailable = detectTesseract();
+    const missingTesseract = tesseractAvailable ? missingTesseractLanguages(config.ocrLanguages) : [];
+    checks.push({
+        name: 'tesseract',
+        status: tesseractAvailable && !missingTesseract.length ? 'pass' : 'warn',
+        detail: !tesseractAvailable
+            ? 'Tesseract CLI unavailable'
+            : (missingTesseract.length
+                ? `Tesseract available; missing language data: ${missingTesseract.join(', ')}`
+                : `Tesseract available (${config.ocrLanguages})`),
+    });
+
+    const onnxRuntimeAvailable = hasOnnxRuntimeNode();
+    const onnxModels = await resolveOnnxOcrModels();
+    checks.push({
+        name: 'onnx',
+        status: onnxRuntimeAvailable && onnxModels.available ? 'pass' : 'warn',
+        detail: `ONNX runtime=${onnxRuntimeAvailable ? 'available' : 'missing'}, models=${onnxModels.available ? 'installed' : 'missing'}`,
+    });
+
     if (config.ocrPolicy === 'off') {
         checks.push({ name: 'ocr', status: 'pass', detail: 'OCR is disabled' });
     } else if (config.ocrEngine === 'onnx') {
@@ -161,15 +209,15 @@ if (isDirectExecution()) {
             `pdf-decompiler v${pkg.version} — Apache-2.0 local-first PDF evidence, retrieval & claim-verification engine`,
             '',
             'Usage:',
-            '  pdf-decompiler [mcp] [--allow-root <dir>...] [--cache-mode persistent|ephemeral|none] [--ocr-engine tesseract|onnx|rapidocr]',
+            '  pdf-decompiler [mcp|--mcp] [--allow-root <dir>...] [--cache-mode persistent|ephemeral|none] [--ocr-engine tesseract|rapidocr|onnx] [--allow-remote-verify]',
             '  pdf-decompiler setup [--client claude-code|claude-desktop|cursor|codex|vscode] [--allow-root <dir>]',
-            '  pdf-decompiler inspect <pdf> [--json]',
-            '  pdf-decompiler search <pdf> <query> [--page] [--phrase] [--json]',
-            '  pdf-decompiler read <pdf> [--pages 1,2-4] [--markdown] [--compact] [--json]',
-            '  pdf-decompiler table <pdf> <elementId> [--compact] [--json]',
-            '  pdf-decompiler crop <pdf> <page> [--bbox x,y,w,h] [--out file.png] [--format png|jpeg]',
-            '  pdf-decompiler verify <pdf> --claim "..." --elements id1,id2 [--provider auto|deterministic|jev]',
-            '  pdf-decompiler gate [--input file.json]',
+            '  pdf-decompiler inspect <pdf> [--allow-remote] [--cache-mode persistent|ephemeral|none] [--json]',
+            '  pdf-decompiler search <pdf> <query> [--page] [--phrase] [--allow-remote] [--json]',
+            '  pdf-decompiler read <pdf> [--pages 1,2-4] [--markdown] [--compact|--full] [--allow-remote] [--json]',
+            '  pdf-decompiler table <pdf> <elementId> [--compact|--full] [--allow-remote] [--json]',
+            '  pdf-decompiler crop <pdf> <page> [--bbox x,y,w,h] [--out file.png] [--format png|jpeg] [--allow-remote]',
+            '  pdf-decompiler verify <pdf> --claim "..." --elements id1,id2 [--verify-provider auto|deterministic|jev|gemini-decisions|openai-compat] [--allow-remote-verify] [--threshold 0.75]',
+            '  pdf-decompiler gate [--input file.json] [--claim "..."] [--max-age-ms <ms>] [--allow-unsigned]',
             '  pdf-decompiler ocr install [--dir <path>]',
             '  pdf-decompiler doctor [--allow-root <dir>...]',
         ].join('\n'));
@@ -181,7 +229,7 @@ if (isDirectExecution()) {
             console.error(`[pdf-decompiler] ${error.message}`);
             process.exitCode = 1;
         });
-    } else if (args[0] === 'mcp') {
+    } else if (args[0] === 'mcp' || args[0] === '--mcp') {
         main(parseArgs(args.slice(1))).catch(error => {
             console.error(`[pdf-decompiler] ${error.message}`);
             process.exitCode = 1;

@@ -4,7 +4,7 @@ import { buildTableContext } from '../runtime/table-context.mjs';
 import { signAttestation } from './attestation.mjs';
 import { runDeterministicVerification } from './deterministic.mjs';
 import { createJevProvider } from './providers/jev.mjs';
-import { createGeminiDecisionsProvider, createLocalOnnxNliProvider, createOpenAiCompatProvider } from './providers/adapters.mjs';
+import { createGeminiDecisionsProvider, createOpenAiCompatProvider } from './providers/adapters.mjs';
 
 export function resolveProvider(providerName, options = {}) {
     if (options.providerInstance) return options.providerInstance;
@@ -13,7 +13,12 @@ export function resolveProvider(providerName, options = {}) {
     if (name === 'jev') return createJevProvider(options);
     if (name === 'gemini-decisions') return createGeminiDecisionsProvider(options);
     if (name === 'openai-compat') return createOpenAiCompatProvider(options);
-    if (name === 'local-onnx') return createLocalOnnxNliProvider(options);
+    if (name === 'local-onnx') {
+        throw new PdfDecompilerError(
+            'invalid_input',
+            "Verification provider 'local-onnx' has been removed because no bundled NLI model is shipped; use 'deterministic', 'jev', 'gemini-decisions', or 'openai-compat'.",
+        );
+    }
     throw new PdfDecompilerError('invalid_input', `Unsupported verification provider: ${name}`);
 }
 
@@ -25,6 +30,7 @@ export async function verifyClaimAgainstElements({
     allModelElements = [],
     provider = 'auto',
     threshold = 0.75,
+    allowRemote = false,
     keyring,
     providerOptions = {},
 }) {
@@ -35,6 +41,7 @@ export async function verifyClaimAgainstElements({
     if (!Array.isArray(elements) || !elements.length) {
         throw new PdfDecompilerError('invalid_input', 'At least one cited element is required for claim verification.');
     }
+    const effectiveThreshold = Number.isFinite(Number(threshold)) ? Number(threshold) : 0.75;
 
     const pageElementsCache = new Map();
     const elementsForPage = page => {
@@ -64,9 +71,13 @@ export async function verifyClaimAgainstElements({
     // Stage 1: Always run deterministic structural, numeric, unit/scale, temporal, and derived-math checks
     const stage1 = runDeterministicVerification(trimmedClaim, sources);
 
-    let effectiveProvider = provider;
+    const remoteAllowed = allowRemote === true
+        || providerOptions?.allowRemote === true
+        || process.env.PDF_DECOMPILER_VERIFY_ALLOW_REMOTE === '1';
+
+    let effectiveProvider = provider || 'auto';
     if (effectiveProvider === 'auto') {
-        effectiveProvider = process.env.TYPESAFE_API_KEY ? 'jev' : 'deterministic';
+        effectiveProvider = (remoteAllowed && process.env.TYPESAFE_API_KEY) ? 'jev' : 'deterministic';
     }
 
     let finalVerdict = stage1.status === 'pass' ? 'supported' : stage1.status === 'contradicted' ? 'contradicted' : 'unsubstantiated';
@@ -81,13 +92,14 @@ export async function verifyClaimAgainstElements({
     let usage = null;
     let probabilities = null;
 
-    // Stage 2: Semantic decision model (runs if requested AND Stage 1 did not already prove a hard contradiction)
-    if (effectiveProvider !== 'deterministic' && stage1.status !== 'contradicted') {
+    // Stage 2: Semantic decision model (never short-circuited by Stage 1 heuristic findings when selected)
+    if (effectiveProvider !== 'deterministic' && sources.length > 0) {
         const adapter = resolveProvider(effectiveProvider, providerOptions);
         const stage2 = await adapter.verify({
             claim: trimmedClaim,
             sources,
-            threshold,
+            threshold: effectiveThreshold,
+            deterministicFindings: stage1.findings,
         });
         finalStage = 'semantic';
         finalProviderName = stage2.provider || effectiveProvider;
@@ -97,16 +109,14 @@ export async function verifyClaimAgainstElements({
         probabilities = stage2.probabilities || null;
         allFindings.push(...(stage2.findings || []));
 
-        // Conservative fusion: if Stage 1 flagged ungrounded numbers, do not allow a weak semantic pass
-        const hasUngroundedNumbers = stage1.findings.some(f => f.code === 'ungrounded_number');
-        if (hasUngroundedNumbers && stage2.verdict === 'supported' && stage2.confidence < 0.9) {
-            finalVerdict = 'unsubstantiated';
-            finalConfidence = Math.min(stage2.confidence, 0.5);
-            rationale = `${stage2.rationale} Downgraded because Stage 1 flagged ungrounded numeric claim(s).`;
-        } else {
-            finalVerdict = stage2.verdict;
-            finalConfidence = stage2.confidence;
+        const stage2Confidence = Number(stage2.confidence ?? 0);
+        let stage2Verdict = stage2.verdict || 'unsubstantiated';
+        if (stage2Verdict === 'supported' && (!Number.isFinite(stage2Confidence) || stage2Confidence < effectiveThreshold)) {
+            stage2Verdict = 'unsubstantiated';
+            rationale = `${stage2.rationale || ''} Downgraded to unsubstantiated because confidence (${Number.isFinite(stage2Confidence) ? stage2Confidence.toFixed(4) : 'NaN'}) is below threshold (${effectiveThreshold}).`.trim();
         }
+        finalVerdict = stage2Verdict;
+        finalConfidence = Number.isFinite(stage2Confidence) ? Number(stage2Confidence.toFixed(4)) : 0;
     }
 
     const attestation = keyring ? signAttestation({

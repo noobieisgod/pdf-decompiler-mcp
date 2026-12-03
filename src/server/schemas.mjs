@@ -12,7 +12,8 @@ export const BoundingBoxSchema = z.object({
     width: z.number().finite().positive(),
     height: z.number().finite().positive(),
 });
-const LegacyBoundingBoxSchema = z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]);
+const LegacyBoundingBoxSchema = z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()])
+    .refine(([, , w, h]) => w > 0 && h > 0, 'Bounding box width and height must be positive');
 const NullableBoundingBoxSchema = BoundingBoxSchema.nullable();
 
 export const DocumentReference = {
@@ -293,7 +294,7 @@ export const VerifyClaimSchema = z.object({
     ...DocumentOrSourceReference,
     claim: z.string().trim().min(1).max(2000).describe('The factual statement or quantitative claim to verify against the cited PDF elements.'),
     elementIds: z.array(z.string().min(1)).min(1).max(12).describe('Canonical element IDs cited as evidence for the claim.'),
-    provider: z.enum(['auto', 'deterministic', 'jev', 'local-onnx', 'gemini-decisions', 'openai-compat']).optional(),
+    provider: z.enum(['auto', 'deterministic', 'jev', 'gemini-decisions', 'openai-compat']).optional(),
     threshold: z.number().min(0.5).max(0.99).optional(),
 });
 export const CloseSchema = z.object({
@@ -321,6 +322,8 @@ const TableContextSchema = z.object({
 const SearchResultSchema = z.object({
     id: z.string(), page: z.number().int().positive(), type: z.string(), readingOrder: z.number().int(), score: z.number(),
     pageScore: z.number().optional(),
+    elementScore: z.number().optional(),
+    componentScores: z.array(z.number()).optional(),
     matchedTerms: z.array(z.string()), snippet: z.string(), citation: CitationSchema, citations: z.array(CitationSchema).optional(), contributingElementIds: z.array(z.string()).optional(),
     tableContext: TableContextSchema.optional(),
 });
@@ -437,10 +440,60 @@ const VerifyClaimDataSchema = z.object({
     usage: z.record(z.string(), z.unknown()).optional(),
     attestation: AttestationSchema.nullable().optional(),
 });
+export const CompactElementSchema = z.object({
+    id: z.string().min(1),
+    page: z.number().int().positive(),
+    type: z.enum(['block', 'table', 'figure', 'annotation', 'link']),
+    readingOrder: z.number().int().nonnegative(),
+    citation: z.union([CitationSchema, CitationRefSchema]),
+    bbox: NullableBoundingBoxSchema.optional(),
+    contentFingerprint: Fingerprints.contentFingerprint.optional(),
+    locationFingerprint: Fingerprints.locationFingerprint.optional(),
+    role: BlockElementSchema.shape.role.optional(),
+    text: z.string().nullable().optional(),
+    textSource: BlockElementSchema.shape.textSource.optional(),
+    headingLevel: BlockElementSchema.shape.headingLevel.optional(),
+    roleConfidence: BlockElementSchema.shape.roleConfidence.optional(),
+    listKind: BlockElementSchema.shape.listKind.optional(),
+    listLevel: BlockElementSchema.shape.listLevel.optional(),
+    listStart: BlockElementSchema.shape.listStart.optional(),
+    listOrdinal: BlockElementSchema.shape.listOrdinal.optional(),
+    listItemId: BlockElementSchema.shape.listItemId.optional(),
+    listContinuation: BlockElementSchema.shape.listContinuation.optional(),
+    codeLanguage: BlockElementSchema.shape.codeLanguage.optional(),
+    ocrSource: BlockElementSchema.shape.ocrSource.optional(),
+    extractionMethod: BlockElementSchema.shape.extractionMethod.optional(),
+    confidence: BlockElementSchema.shape.confidence.optional(),
+    rows: TableElementSchema.shape.rows.optional(),
+    cells: TableElementSchema.shape.cells.optional(),
+    totalRows: TableElementSchema.shape.totalRows.optional(),
+    totalColumns: TableElementSchema.shape.totalColumns.optional(),
+    headerRows: TableElementSchema.shape.headerRows.optional(),
+    preview: TableElementSchema.shape.preview,
+    figureKind: FigureElementSchema.shape.figureKind.optional(),
+    caption: FigureElementSchema.shape.caption.optional(),
+    asset: FigureElementSchema.shape.asset.optional(),
+    subtype: AnnotationElementSchema.shape.subtype.optional(),
+    author: AnnotationElementSchema.shape.author.optional(),
+    createdAt: AnnotationElementSchema.shape.createdAt.optional(),
+    modifiedAt: AnnotationElementSchema.shape.modifiedAt.optional(),
+    color: AnnotationElementSchema.shape.color.optional(),
+    flags: AnnotationElementSchema.shape.flags.optional(),
+    parentSourceId: AnnotationElementSchema.shape.parentSourceId.optional(),
+    replyToSourceId: AnnotationElementSchema.shape.replyToSourceId.optional(),
+    supported: AnnotationElementSchema.shape.supported.optional(),
+    provenance: z.union([AnnotationElementSchema.shape.provenance, LinkElementSchema.shape.provenance]).optional(),
+    url: LinkElementSchema.shape.url.optional(),
+    destination: LinkElementSchema.shape.destination.optional(),
+    targetKind: LinkElementSchema.shape.targetKind.optional(),
+    anchored: LinkElementSchema.shape.anchored.optional(),
+    annotationText: LinkElementSchema.shape.annotationText.optional(),
+    anchorSource: LinkElementSchema.shape.anchorSource.optional(),
+});
 const StructuredPagesDataSchema = z.object({
     outputFormat: z.literal('structured'), mode: z.enum(['text', 'balanced', 'fidelity']),
     detail: z.enum(['compact', 'full']).optional(),
-    pages: z.array(z.number().int().positive()), elements: z.array(z.union([ElementSchema, z.record(z.string(), z.unknown())])),
+    pages: z.array(z.number().int().positive()), elements: z.array(z.union([ElementSchema, CompactElementSchema])),
 });
 const MarkdownPagesDataSchema = z.object({
     outputFormat: z.literal('markdown'), markdownFormatVersion: z.literal(1), pages: z.array(z.number().int().positive()), markdown: z.string(), resourceUris: z.array(ResourceUriSchema),

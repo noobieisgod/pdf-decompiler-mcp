@@ -236,14 +236,17 @@ class RenderWorkerPool {
         });
         this.child = child;
         this.buffer = '';
+        this.stderrBuffer = '';
+        this.renderCount = 0;
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', chunk => {
+            if (this.child !== child) return;
             this.buffer += chunk;
             let nl = this.buffer.indexOf('\n');
             while (nl >= 0) {
                 const line = this.buffer.slice(0, nl).trim();
                 this.buffer = this.buffer.slice(nl + 1);
-                if (line && this.pending) {
+                if (line && this.pending?.child === child) {
                     try {
                         const msg = JSON.parse(line);
                         if (msg.id === this.pending.id) {
@@ -256,10 +259,29 @@ class RenderWorkerPool {
                 nl = this.buffer.indexOf('\n');
             }
         });
-        child.stderr.resume();
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', chunk => {
+            if (this.stderrBuffer.length < 16_384) this.stderrBuffer += chunk;
+        });
+        child.stdin.on('error', err => {
+            if (this.pending?.child === child) {
+                const current = this.pending;
+                this.pending = null;
+                void this.shutdown();
+                current.reject(err);
+            }
+        });
+        child.once('error', err => {
+            if (this.child === child) this.child = null;
+            if (this.pending?.child === child) {
+                const current = this.pending;
+                this.pending = null;
+                current.reject(err);
+            }
+        });
         child.once('exit', () => {
             if (this.child === child) this.child = null;
-            if (this.pending) {
+            if (this.pending?.child === child) {
                 const current = this.pending;
                 this.pending = null;
                 current.reject(new Error('Render worker exited unexpectedly'));
@@ -273,29 +295,33 @@ class RenderWorkerPool {
             this.ensureStarted();
             const child = this.child;
             const id = this.nextId++;
+            this.renderCount += 1;
             let timer;
             try {
                 const response = await new Promise((resolve, reject) => {
-                    this.pending = { id, resolve, reject };
+                    this.pending = { id, child, resolve, reject };
                     timer = setTimeout(() => {
-                        if (this.pending?.id === id) {
+                        if (this.pending?.id === id && this.pending?.child === child) {
                             this.pending = null;
                             void this.shutdown();
                             reject(Object.assign(new Error('timeout'), { renderReason: 'timeout' }));
                         }
                     }, timeoutMs);
                     child.stdin.write(`${JSON.stringify({ id, ...request })}\n`, err => {
-                        if (err && this.pending?.id === id) {
+                        if (err && this.pending?.id === id && this.pending?.child === child) {
                             this.pending = null;
                             void this.shutdown();
                             reject(err);
                         }
                     });
                 });
-                const bytes = await workingSet(child.pid);
-                if (bytes !== null && bytes > memoryBytes) {
-                    await this.shutdown();
-                    throw Object.assign(new Error('memory'), { renderReason: 'memory' });
+                // Avoid spawning PowerShell CIM on every warm Windows render; sample periodically.
+                if (process.platform !== 'win32' || this.renderCount % 8 === 1) {
+                    const bytes = await workingSet(child.pid);
+                    if (bytes !== null && bytes > memoryBytes) {
+                        await this.shutdown();
+                        throw Object.assign(new Error('memory'), { renderReason: 'memory' });
+                    }
                 }
                 return response;
             } finally {
@@ -361,9 +387,10 @@ export async function runRenderSubprocess(pdfBytes, config, options) {
             }
         } else {
             const worker = fileURLToPath(new URL('./render-worker.mjs', import.meta.url));
-            const workerOptions = JSON.stringify({ ...options, inputBytes: pdfBytes.length });
+            const inputBuffer = pdfBytes ?? Buffer.alloc(0);
+            const workerOptions = JSON.stringify({ ...options, inputBytes: inputBuffer.length });
             const args = [`--as=${config.subprocessMemoryBytes}`, '--', process.execPath, ...boundedWasmFlags, worker, output, workerOptions];
-            const res = await runPdfWorker('/usr/bin/prlimit', args, pdfBytes, {
+            const res = await runPdfWorker('/usr/bin/prlimit', args, inputBuffer, {
                 usePrlimit, timeoutMs, memoryBytes: config.subprocessMemoryBytes,
             });
             code = res.code;

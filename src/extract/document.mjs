@@ -358,7 +358,7 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
     debugTiming('extract:getDocument', `${Date.now() - startedAt}ms`);
     const totalPages = documentBackend.getTotalPages();
     if (totalPages > (options.maxPages ?? 5000)) {
-        await documentBackend.close?.();
+        await documentBackend.destroy?.();
         throw new Error(`Document page count ${totalPages} exceeds limit ${options.maxPages ?? 5000}`);
     }
     const timeBudgetMs = options.timeBudgetMs ?? EXTRACTION_TIME_BUDGET_MS;
@@ -453,7 +453,7 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
             threads: options.ocrThreads ?? 2,
         })
         : options.ocrPolicy !== 'off' && ocrEngine === 'onnx'
-            ? await createOnnxOcrSession({ threads: options.ocrThreads ?? 2 }).catch(() => null)
+            ? createOnnxOcrSession({ threads: options.ocrThreads ?? 2 })
             : null;
     const isUnscopedAuto = (!requestedPages || requestedPages.length === 0) && (options.ocrPolicy || 'auto') === 'auto';
     const shouldDeferAutoOcr = isUnscopedAuto && ocrCandidatePages.size > 8;
@@ -511,8 +511,15 @@ export async function extractPageContent(pdfBytes, requestedPages, maxImageDim, 
             rawPageResults.push(...chunkResults);
             for (const pageRes of chunkResults) {
                 decompressedBytes += (pageRes.text?.length || 0) * 2 + 512;
-                for (const block of pageRes.rawTextBlocks || []) decompressedBytes += (block.text?.length || 0) * 2 + 128;
-                for (const table of pageRes.rawTables || []) decompressedBytes += (table.rows?.length || 0) * 128;
+                for (const block of pageRes.textBlocks || []) decompressedBytes += (block.text?.length || 0) * 2 + 128;
+                for (const table of pageRes.rawTables || []) {
+                    decompressedBytes += 128;
+                    for (const row of table.rows || []) {
+                        for (const cell of row || []) decompressedBytes += (String(cell ?? '').length * 2) + 16;
+                    }
+                }
+                for (const ann of pageRes.annotations || []) decompressedBytes += (ann.text?.length || 0) * 2 + 64;
+                for (const link of pageRes.rawLinks || []) decompressedBytes += ((link.text?.length || 0) + (link.url?.length || 0)) * 2 + 64;
                 for (const img of pageRes.rawImages || []) decompressedBytes += (img.data?.length || 0) + 256;
                 if (pageRes.rawPageImage?.data) decompressedBytes += pageRes.rawPageImage.data.length + 256;
             }

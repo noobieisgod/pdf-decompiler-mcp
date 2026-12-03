@@ -14,25 +14,54 @@ function formatSourcesForState(sources) {
     }));
 }
 
+function summarizeDeterministicFindings(deterministicFindings) {
+    if (!Array.isArray(deterministicFindings) || !deterministicFindings.length) return [];
+    return deterministicFindings.slice(0, 20).map(f => ({
+        code: String(f.code || ''),
+        severity: String(f.severity || 'info'),
+        message: String(f.message || '').slice(0, 300),
+    }));
+}
+
+function parseProbability(answers, key) {
+    const raw = answers?.[key]?.noul;
+    if (raw === undefined || raw === null || raw === '') {
+        throw new PdfDecompilerError('verifier_request_failed', `TypeSafe AI Jev response missing required field answers.${key}.noul.`);
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0 || num > 1) {
+        throw new PdfDecompilerError('verifier_request_failed', `TypeSafe AI Jev returned invalid probability for answers.${key}.noul.`);
+    }
+    return num;
+}
+
 export function createJevProvider(options = {}) {
     const endpoint = options.endpoint || process.env.TYPESAFE_API_ENDPOINT || DEFAULT_JEV_ENDPOINT;
     const model = options.model || process.env.TYPESAFE_JEV_MODEL || DEFAULT_JEV_MODEL;
-    const timeoutMs = options.timeoutMs || 15_000;
+    const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+        ? Number(options.timeoutMs)
+        : 15_000;
     const fetchImpl = options.fetchImpl || globalThis.fetch;
 
     return {
         name: 'jev',
-        async verify({ claim, sources, threshold = 0.75, signal = null }) {
+        async verify({ claim, sources, threshold = 0.75, deterministicFindings = [], signal = null }) {
             const apiKey = options.apiKey || process.env.TYPESAFE_API_KEY;
             if (!apiKey) {
                 throw new PdfDecompilerError('verifier_unconfigured', 'TypeSafe AI Jev requires TYPESAFE_API_KEY.');
             }
+            const findingsSummary = summarizeDeterministicFindings(deterministicFindings);
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
-            if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
-            let response;
+            const onAbort = () => controller.abort();
+            if (signal) {
+                if (signal.aborted) controller.abort();
+                else signal.addEventListener('abort', onAbort, { once: true });
+            }
+
+            let payload;
             try {
-                response = await fetchImpl(endpoint, {
+                const response = await fetchImpl(endpoint, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -43,6 +72,7 @@ export function createJevProvider(options = {}) {
                         state: {
                             claim,
                             cited_sources: formatSourcesForState(sources),
+                            ...(findingsSummary.length ? { deterministic_findings: findingsSummary } : {}),
                         },
                         questions: {
                             claim_supported: {
@@ -65,21 +95,31 @@ export function createJevProvider(options = {}) {
                     }),
                     signal: controller.signal,
                 });
+                if (!response.ok) {
+                    const detail = await response.text().catch(() => '');
+                    throw new PdfDecompilerError('verifier_request_failed', `TypeSafe AI Jev returned HTTP ${response.status}: ${detail.slice(0, 240)}`);
+                }
+                try {
+                    payload = await response.json();
+                } catch {
+                    throw new PdfDecompilerError('verifier_request_failed', 'TypeSafe AI Jev returned invalid JSON.');
+                }
             } catch (error) {
+                if (error instanceof PdfDecompilerError) throw error;
                 throw new PdfDecompilerError('verifier_request_failed', `TypeSafe AI Jev request failed: ${error.message}`);
             } finally {
                 clearTimeout(timer);
+                if (signal) signal.removeEventListener('abort', onAbort);
             }
-            if (!response.ok) {
-                const detail = await response.text().catch(() => '');
-                throw new PdfDecompilerError('verifier_request_failed', `TypeSafe AI Jev returned HTTP ${response.status}: ${detail.slice(0, 240)}`);
+
+            if (!payload || typeof payload !== 'object' || !payload.answers || typeof payload.answers !== 'object') {
+                throw new PdfDecompilerError('verifier_request_failed', 'TypeSafe AI Jev response missing answers object.');
             }
-            const payload = await response.json();
-            const answers = payload.answers || {};
-            const pSupported = Number(answers.claim_supported?.noul ?? 0);
-            const pContradicts = Number(answers.source_contradicts?.noul ?? 0);
-            const pUnitPeriod = Number(answers.unit_and_period_accurate?.noul ?? 1);
-            const pScope = Number(answers.scope_accurate?.noul ?? 1);
+            const answers = payload.answers;
+            const pSupported = parseProbability(answers, 'claim_supported');
+            const pContradicts = parseProbability(answers, 'source_contradicts');
+            const pUnitPeriod = parseProbability(answers, 'unit_and_period_accurate');
+            const pScope = parseProbability(answers, 'scope_accurate');
 
             const findings = [];
             if (pUnitPeriod < 0.65) {
@@ -110,8 +150,13 @@ export function createJevProvider(options = {}) {
                 verdict = 'contradicted';
                 confidence = Math.max(pContradicts, 1 - Math.min(pSupported, pUnitPeriod, pScope));
             } else if (pSupported >= threshold && pContradicts <= 0.3 && pUnitPeriod >= 0.65 && pScope >= 0.65) {
-                verdict = 'supported';
-                confidence = Math.min(pSupported, pUnitPeriod, pScope);
+                const minSupportConf = Math.min(pSupported, pUnitPeriod, pScope);
+                if (minSupportConf >= threshold) {
+                    verdict = 'supported';
+                    confidence = minSupportConf;
+                } else {
+                    confidence = minSupportConf;
+                }
             }
 
             return {

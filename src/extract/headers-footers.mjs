@@ -21,7 +21,9 @@ function hfKey(item, pageHeight) {
 
 function normalizeHFText(text) {
     const cleaned = text.trim().replace(/\d+/g, '#').replace(/\s+/g, ' ').toLowerCase();
-    if (/^[ivxlcdm]+$/.test(cleaned)) return '#';
+    if (cleaned.length > 0 && /^m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/.test(cleaned)) {
+        return '#';
+    }
     return cleaned;
 }
 

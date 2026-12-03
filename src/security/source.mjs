@@ -11,13 +11,26 @@ const WINDOWS_RESERVED_COMPONENT = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..
 const POSIX_SPECIAL_ROOTS = ['/dev', '/proc', '/sys'];
 
 function normalizeCompare(value) {
-    const normalized = path.normalize(value);
+    const normalized = path.normalize(path.resolve(value));
     return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
-function inside(root, candidate) {
-    const rel = path.relative(normalizeCompare(root), normalizeCompare(candidate));
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+function windowsPathRoot(normalizedPath) {
+    return path.win32.parse(normalizedPath).root.replace(/[\\/]+$/, '');
+}
+
+export function isPathInside(root, candidate) {
+    const normRoot = normalizeCompare(root);
+    const normCandidate = normalizeCompare(candidate);
+    if (process.platform === 'win32' && windowsPathRoot(normRoot) !== windowsPathRoot(normCandidate)) {
+        return false;
+    }
+    const rel = path.relative(normRoot, normCandidate);
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
+}
+
+function isUncPath(value) {
+    return process.platform === 'win32' && (/^\\\\/.test(value) || /^\/\//.test(value));
 }
 
 async function canonicalRoot(root) {
@@ -28,63 +41,54 @@ async function canonicalRoot(root) {
     }
 }
 
-export async function resolveLocalPdf(source, config) {
-    if (typeof source !== 'string' || !source || source.includes('\0')) throw new PdfDecompilerError('path_denied', 'The local path is invalid.');
-    if (process.platform === 'win32' && WINDOWS_DEVICE.test(source)) {
+async function resolveLocalPath(target, config, { kind }) {
+    const isDir = kind === 'directory';
+    if (typeof target !== 'string' || !target || target.includes('\0')) {
+        throw new PdfDecompilerError('path_denied', isDir ? 'The local folder path is invalid.' : 'The local path is invalid.');
+    }
+    if (process.platform === 'win32' && WINDOWS_DEVICE.test(target)) {
         throw new PdfDecompilerError('path_denied', 'Device and special paths are not allowed.');
     }
     if (process.platform === 'win32') {
-        const components = source.replace(/^[A-Za-z]:/, '').split(/[\\/]+/).filter(Boolean);
-        if (components.some(component => WINDOWS_RESERVED_COMPONENT.test(component)) || source.slice(2).includes(':')) {
+        const components = target.replace(/^[A-Za-z]:/, '').split(/[\\/]+/).filter(Boolean);
+        if (components.some(component => WINDOWS_RESERVED_COMPONENT.test(component)) || target.slice(2).includes(':')) {
             throw new PdfDecompilerError('path_denied', 'Reserved names and alternate data streams are not allowed.');
         }
     }
-    const isUnc = process.platform === 'win32' && /^\\\\/.test(source);
-    if (isUnc && !config.allowUnc) throw new PdfDecompilerError('path_denied', 'UNC paths are disabled.');
-    const resolved = await fs.realpath(path.resolve(source)).catch(() => {
-        throw new PdfDecompilerError('source_not_found', 'The local PDF does not exist.');
+    if (isUncPath(target) && !config.allowUnc) throw new PdfDecompilerError('path_denied', 'UNC paths are disabled.');
+    const resolved = await fs.realpath(path.resolve(target)).catch(() => {
+        throw new PdfDecompilerError('source_not_found', isDir ? 'The local folder does not exist.' : 'The local PDF does not exist.');
     });
-    if (process.platform !== 'win32' && POSIX_SPECIAL_ROOTS.some(root => inside(root, resolved))) {
+    if (isUncPath(resolved) && !config.allowUnc) throw new PdfDecompilerError('path_denied', 'UNC paths are disabled.');
+    if (process.platform !== 'win32' && POSIX_SPECIAL_ROOTS.some(root => isPathInside(root, resolved))) {
         throw new PdfDecompilerError('path_denied', 'Device and special filesystem paths are not allowed.');
     }
     const stat = await fs.stat(resolved);
-    if (!stat.isFile()) throw new PdfDecompilerError('path_denied', 'The source must be a regular file.');
+    if (isDir ? !stat.isDirectory() : !stat.isFile()) {
+        throw new PdfDecompilerError('path_denied', isDir ? 'The target must be a directory.' : 'The source must be a regular file.');
+    }
     const denyRoots = (await Promise.all(config.denyRoots.map(canonicalRoot))).filter(Boolean);
-    if (denyRoots.some(root => inside(root, resolved))) throw new PdfDecompilerError('path_denied', 'The local path is denied by policy.');
+    if (denyRoots.some(root => isPathInside(root, resolved))) {
+        throw new PdfDecompilerError('path_denied', isDir ? 'The local folder is denied by policy.' : 'The local path is denied by policy.');
+    }
     if (!config.unrestrictedLocalAccess) {
         const allowRoots = (await Promise.all(config.allowRoots.map(canonicalRoot))).filter(Boolean);
-        if (!allowRoots.some(root => inside(root, resolved))) {
-            throw new PdfDecompilerError('path_denied', 'The local path is outside configured allow roots.');
+        if (!allowRoots.some(root => isPathInside(root, resolved))) {
+            throw new PdfDecompilerError('path_denied', isDir ? 'The local folder is outside configured allow roots.' : 'The local path is outside configured allow roots.');
         }
     }
-    if (stat.size > config.maxDocumentBytes) throw new PdfDecompilerError('document_too_large', 'The PDF exceeds the configured size limit.');
-    return { path: resolved, size: stat.size };
+    if (!isDir && stat.size > config.maxDocumentBytes) {
+        throw new PdfDecompilerError('document_too_large', 'The PDF exceeds the configured size limit.');
+    }
+    return isDir ? resolved : { path: resolved, size: stat.size };
+}
+
+export async function resolveLocalPdf(source, config) {
+    return resolveLocalPath(source, config, { kind: 'file' });
 }
 
 export async function resolveLocalDirectory(folder, config) {
-    if (typeof folder !== 'string' || !folder || folder.includes('\0')) throw new PdfDecompilerError('path_denied', 'The local folder path is invalid.');
-    if (process.platform === 'win32' && WINDOWS_DEVICE.test(folder)) {
-        throw new PdfDecompilerError('path_denied', 'Device and special paths are not allowed.');
-    }
-    const isUnc = process.platform === 'win32' && /^\\\\/.test(folder);
-    if (isUnc && !config.allowUnc) throw new PdfDecompilerError('path_denied', 'UNC paths are disabled.');
-    const resolved = await fs.realpath(path.resolve(folder)).catch(() => {
-        throw new PdfDecompilerError('source_not_found', 'The local folder does not exist.');
-    });
-    if (process.platform !== 'win32' && POSIX_SPECIAL_ROOTS.some(root => inside(root, resolved))) {
-        throw new PdfDecompilerError('path_denied', 'Device and special filesystem paths are not allowed.');
-    }
-    const stat = await fs.stat(resolved);
-    if (!stat.isDirectory()) throw new PdfDecompilerError('path_denied', 'The target must be a directory.');
-    const denyRoots = (await Promise.all(config.denyRoots.map(canonicalRoot))).filter(Boolean);
-    if (denyRoots.some(root => inside(root, resolved))) throw new PdfDecompilerError('path_denied', 'The local folder is denied by policy.');
-    if (!config.unrestrictedLocalAccess) {
-        const allowRoots = (await Promise.all(config.allowRoots.map(canonicalRoot))).filter(Boolean);
-        if (!allowRoots.some(root => inside(root, resolved))) {
-            throw new PdfDecompilerError('path_denied', 'The local folder is outside configured allow roots.');
-        }
-    }
-    return resolved;
+    return resolveLocalPath(folder, config, { kind: 'directory' });
 }
 
 const blockedAddresses = new net.BlockList();
@@ -95,24 +99,32 @@ for (const [network, prefix] of [
     ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) blockedAddresses.addSubnet(network, prefix, 'ipv4');
 for (const [network, prefix] of [
-    ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2001:db8::', 32],
+    ['::', 128], ['::1', 128], ['::', 96], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48],
+    ['100::', 64], ['2001::', 32], ['2001:db8::', 32],
     ['2002::', 16], ['fc00::', 7], ['fec0::', 10], ['fe80::', 10], ['ff00::', 8],
 ]) {
     blockedAddresses.addSubnet(network, prefix, 'ipv6');
 }
 
-function ipDenied(ip) {
+export function ipDenied(ip) {
     const value = String(ip || '').toLowerCase().split('%')[0];
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value);
-    if (mapped) return blockedAddresses.check(mapped[1], 'ipv4');
-    const hexMapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(value);
-    if (hexMapped) {
-        const hi = parseInt(hexMapped[1], 16);
-        const lo = parseInt(hexMapped[2], 16);
-        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-        return blockedAddresses.check(ipv4, 'ipv4');
+    if (!net.isIP(value)) return true;
+    try {
+        const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value);
+        if (mapped) return !net.isIPv4(mapped[1]) || blockedAddresses.check(mapped[1], 'ipv4');
+        const hexMapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(value);
+        if (hexMapped) {
+            const hi = parseInt(hexMapped[1], 16);
+            const lo = parseInt(hexMapped[2], 16);
+            const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+            return !net.isIPv4(ipv4) || blockedAddresses.check(ipv4, 'ipv4');
+        }
+        if (net.isIPv4(value)) return blockedAddresses.check(value, 'ipv4');
+        if (net.isIPv6(value)) return blockedAddresses.check(value, 'ipv6');
+        return true;
+    } catch {
+        return true;
     }
-    return net.isIPv4(value) ? blockedAddresses.check(value, 'ipv4') : blockedAddresses.check(value, 'ipv6');
 }
 
 async function validateRemoteUrl(url, lookup = dns.lookup) {
@@ -128,17 +140,49 @@ async function validateRemoteUrl(url, lookup = dns.lookup) {
 
 function requestPinned(url, records, timeoutMs) {
     return new Promise((resolve, reject) => {
+        const controller = new AbortController();
+        let settled = false;
+        let activeResponse = null;
+        const cleanup = () => clearTimeout(timer);
+        const timer = setTimeout(() => {
+            const timeoutError = new PdfDecompilerError('fetch_timeout', 'The HTTPS source exceeded the download deadline.');
+            controller.abort(timeoutError);
+            request.destroy(timeoutError);
+            activeResponse?.destroy?.(timeoutError);
+            if (!settled) {
+                settled = true;
+                reject(timeoutError);
+            }
+        }, timeoutMs);
+        timer.unref?.();
         const request = https.request(url, {
             method: 'GET',
             headers: { accept: 'application/pdf' },
+            signal: controller.signal,
             servername: net.isIP(url.hostname.replace(/^\[|\]$/g, '')) ? undefined : url.hostname,
             lookup(_hostname, options, callback) {
                 if (options?.all) callback(null, records);
                 else callback(null, records[0].address, records[0].family);
             },
-        }, resolve);
-        request.setTimeout(timeoutMs, () => request.destroy(new PdfDecompilerError('fetch_timeout', 'The HTTPS source exceeded the download deadline.')));
-        request.once('error', reject);
+        }, response => {
+            activeResponse = response;
+            response.once('close', cleanup);
+            response.once('end', cleanup);
+            response.once('error', cleanup);
+            if (!settled) {
+                settled = true;
+                resolve(response);
+            }
+        });
+        request.once('error', error => {
+            cleanup();
+            if (!settled) {
+                settled = true;
+                reject(controller.signal.aborted
+                    ? new PdfDecompilerError('fetch_timeout', 'The HTTPS source exceeded the download deadline.')
+                    : error);
+            }
+        });
         request.end();
     });
 }
@@ -146,7 +190,7 @@ function requestPinned(url, records, timeoutMs) {
 export async function fetchRemotePdf(source, config, options = {}) {
     let url;
     try { url = new URL(source); } catch { throw new PdfDecompilerError('invalid_source', 'The source must be a local path or HTTPS URL.'); }
-    const timeoutMs = options.timeoutMs ?? 30_000;
+    const timeoutMs = options.timeoutMs ?? config?.remote?.timeoutMs ?? 30_000;
     const deadline = Date.now() + timeoutMs;
     for (let redirects = 0; redirects <= 5; redirects += 1) {
         const remainingMs = Math.max(1, deadline - Date.now());
@@ -157,7 +201,11 @@ export async function fetchRemotePdf(source, config, options = {}) {
             response.resume();
             const location = response.headers.location;
             if (!location || redirects === 5) throw new PdfDecompilerError('redirect_denied', 'The PDF URL exceeded the redirect limit.');
-            url = new URL(location, url);
+            try {
+                url = new URL(location, url);
+            } catch {
+                throw new PdfDecompilerError('remote_fetch_failed', 'Invalid redirect location.');
+            }
             continue;
         }
         if (response.statusCode < 200 || response.statusCode >= 300) {

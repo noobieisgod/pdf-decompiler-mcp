@@ -14,10 +14,15 @@ Local file access is denied by default until at least one allow root is configur
 | `PDF_DECOMPILER_EXTRACTION_TIMEOUT_MS` | `50000` | Child-process wall-clock deadline |
 | `PDF_DECOMPILER_SUBPROCESS_MEMORY_BYTES` | `2147483648` | Sampled aggregate worker-tree RSS threshold. Linux also applies this value per process via `prlimit --as` where available |
 | `PDF_DECOMPILER_OCR_POLICY` | `auto` | `auto`, `off`, or `required` |
-| `PDF_DECOMPILER_OCR_ENGINE` | `tesseract` | Select `tesseract` or opt-in `rapidocr` |
+| `PDF_DECOMPILER_OCR_ENGINE` | `tesseract` | Select `tesseract`, `onnx` (pure-Node ONNX PP-OCR), or `rapidocr` |
+| `PDF_DECOMPILER_ONNX_OCR_DIR` | platform user cache | Directory holding SHA-256 verified PP-OCRv5 ONNX models (`pdf-decompiler ocr install`) |
 | `PDF_DECOMPILER_RAPIDOCR_PYTHON` | unset | Python executable in the local RapidOCR environment. An unset value allows executable discovery |
-| `PDF_DECOMPILER_OCR_THREADS` | `2` | RapidOCR ONNX intra-op thread count from 1 to 4 |
+| `PDF_DECOMPILER_OCR_THREADS` | `2` | ONNX intra-op thread count from 1 to 4 (used by `onnx` and `rapidocr`) |
 | `PDF_DECOMPILER_OCR_LANGUAGES` | `eng` | Up to eight locally installed Tesseract language codes joined with `+`, such as `deu+eng` |
+| `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE` | `false` | Permit `pdf_verify_claim` (`provider: "auto"`) to call configured remote decision models; when `false`, `auto` stays strictly offline deterministic |
+| `PDF_DECOMPILER_ATTESTATION_KEY` | unset (cache keyring) | Secret key for signing and verifying domain-separated HMAC-SHA256 claim attestations |
+| `PDF_DECOMPILER_REQUIRE_ATTESTATION` | `false` | Require valid `supported` HMAC-SHA256 attestations on cited PDF claims in `examples/hooks/verify-claims-hook.mjs` |
+| `TYPESAFE_API_KEY` | unset | API key for Stage 2 TypeSafe AI `Jev` (`provider: "jev"`, or `"auto"` when `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` / `--allow-remote-verify` is enabled) |
 | `PDF_DECOMPILER_CACHE_MODE` | `persistent` | `persistent`, `ephemeral`, or `none` |
 | `PDF_DECOMPILER_CACHE_DIR` | platform user cache | Persistent cache parent |
 | `PDF_DECOMPILER_CACHE_RETENTION_DAYS` | `30` | Persistent LRU retention |
@@ -38,11 +43,15 @@ Local file access is denied by default until at least one allow root is configur
 
 Boolean variables accept `1` or `true`.
 
-The executable also accepts `--allow-root`, `--deny-root`, `--cache-mode`, `--cache-directory`, `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`, `--ocr-languages`, `--unrestricted-local-access`, `--allow-unc`, and `--debug`. Multiple roots may follow one root option until the next option. The MCPB manifest uses this form so the host can pass user-selected directories without weakening the default policy.
+The executable (`pdf-decompiler` / `pdf-decompiler-mcp`) accepts `--allow-root`, `--deny-root`, `--cache-mode` (`persistent`, `ephemeral`, or `none`), `--cache-directory`, `--ocr-engine` (`tesseract`, `rapidocr`, or `onnx`), `--rapidocr-python`, `--ocr-threads`, `--ocr-languages`, `--allow-remote-verify`, `--unrestricted-local-access`, `--allow-unc`, and `--debug`. Multiple roots may follow one root option until the next option. The MCPB manifest uses this form so the host can pass user-selected directories without weakening the default policy.
+
+CLI subcommands (`inspect`, `search`, `read`, `table`, `crop`, `verify`) also default to `persistent` cache mode so repeated commands on the same PDF reuse extracted generations and BM25 indexes; pass `--cache-mode ephemeral` or `--cache-mode none` to override per invocation.
 
 Run `tesseract --list-langs` to see installed OCR models. Set `--ocr-languages deu+eng` or the environment equivalent for German and English scans. Language order can affect recognition. If an explicitly selected language pack is missing, opens with OCR enabled return `ocr_language_unavailable`. Install the optional `osd` model to recover text from sideways and upside-down scans. Restart the server after installing additional models and reopen previously extracted PDFs with `refresh: true`. Native text stays available with `ocrPolicy: "off"`.
 
-To check an offline RapidOCR environment, run `pdf-decompiler-mcp doctor --ocr-engine rapidocr --rapidocr-python <python-executable> --ocr-threads 2`. The environment supplies RapidOCR, ONNX Runtime, PP-OCRv6 Small detection and recognition weights, and the angle classifier. RapidOCR uses these model files independently of Tesseract's language packs. When OCR cannot recover a page, inspect the reported visual fallback or OCR status.
+To use pure-Node ONNX PP-OCR without Python, install the optional peer dependency (`npm install onnxruntime-node`), download the SHA-256 verified PP-OCRv5 models with `pdf-decompiler ocr install`, and verify with `pdf-decompiler doctor --ocr-engine onnx`.
+
+To check an offline RapidOCR environment, run `pdf-decompiler doctor --ocr-engine rapidocr --rapidocr-python <python-executable> --ocr-threads 2`. The environment supplies RapidOCR, ONNX Runtime, PP-OCRv5/v6 detection and recognition weights, and the angle classifier. RapidOCR uses these model files independently of Tesseract's language packs. When OCR cannot recover a page, inspect the reported visual fallback or OCR status.
 
 Windows and macOS sample the aggregate working set and request tree termination at the threshold. Sampling can miss peaks between polls. On supported Linux hosts, inherited `prlimit --as` is a separate operating-system per-process address-space ceiling. Shared pages can contribute to more than one process's working set.
 

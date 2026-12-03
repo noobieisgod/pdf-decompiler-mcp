@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import pkg from '../../package.json' with { type: 'json' };
 import { CacheManager } from '../cache/cache-manager.mjs';
 import { fingerprint, sha256 } from '../core/crypto.mjs';
@@ -11,7 +11,7 @@ import { BM25_INDEX_VERSION, BM25_SEARCH_REVISION, buildBm25, citeMatchingTableC
 import { MARKDOWN_FORMAT_VERSION, MARKDOWN_SERIALIZER_REVISION, serializeElementMarkdown, serializePagedMarkdown } from '../markdown/serializer.mjs';
 import { getFullMarkdownExport, markdownResourceUri } from '../markdown/export.mjs';
 import { buildSemanticIndex, createEmbedder, reciprocalRankFusion, searchSemantic } from '../search/semantic.mjs';
-import { loadPdfSource, resolveLocalDirectory } from '../security/source.mjs';
+import { isPathInside, loadPdfSource, resolveLocalDirectory } from '../security/source.mjs';
 import { verifyClaimAgainstElements } from '../verify/claim-gate.mjs';
 import { applyFairPageBudget, applyResultBudget, estimatedTokensForBytes, HARD_BUDGET, normalizePageOrder, resolveBudget } from './budget.mjs';
 import { CursorCodec } from './cursor.mjs';
@@ -127,6 +127,7 @@ function compactStructuredElement(element) {
             type: 'block',
             page: element.page,
             readingOrder: element.readingOrder,
+            ...(element.citation ? { citation: citationRef(element.citation) } : {}),
             role: element.role,
             text: element.text,
             bbox: element.bbox,
@@ -148,6 +149,7 @@ function compactStructuredElement(element) {
             type: 'table',
             page: element.page,
             readingOrder: element.readingOrder,
+            ...(element.citation ? { citation: citationRef(element.citation) } : {}),
             bbox: element.bbox,
             rows: element.rows,
             totalRows: element.totalRows,
@@ -195,6 +197,22 @@ function openScopePages(intervals, totalPages) {
     return [...pages];
 }
 
+const MAX_SOURCE_REF_CACHE = 64;
+const MAX_FOLDER_DEPTH = 16;
+const MAX_SKIPPED_FILES = 100;
+
+function deriveAttestationKeyring(cursorKeyring) {
+    const keys = {};
+    let activeKeyId = null;
+    for (const [id, cursorKey] of Object.entries(cursorKeyring?.keys || {})) {
+        const derived = createHmac('sha256', cursorKey).update('pdf-decompiler-attestation-v1').digest();
+        const derivedId = sha256(derived).slice(0, 16);
+        keys[derivedId] = derived;
+        if (id === cursorKeyring.activeKeyId) activeKeyId = derivedId;
+    }
+    return { activeKeyId, keys };
+}
+
 export class DocumentManager {
     constructor(config, options = {}) {
         this.config = config;
@@ -207,6 +225,7 @@ export class DocumentManager {
         this.closedHandles = new Map();
         this.handleToStateKey = new Map();
         this.sourceRefCache = new Map();
+        this.sourceRefInFlight = new Map();
         this.openLocks = new Map();
         this.sharedEmbedder = null;
         this.closing = false;
@@ -236,10 +255,24 @@ export class DocumentManager {
             throw new PdfDecompilerError('missing_extraction_fingerprint', 'extractionFingerprint is required when passing documentId.');
         }
         if (args.source) {
-            const cached = this.sourceRefCache.get(args.source);
+            const isRemote = /^https:/i.test(args.source);
+            let resolvedSource = args.source;
+            let currentStat = null;
+            if (isRemote) {
+                try { resolvedSource = new URL(args.source).toString(); } catch { /* validated in open */ }
+            } else {
+                resolvedSource = await fs.realpath(path.resolve(args.source)).catch(() => path.resolve(args.source));
+                currentStat = await fs.stat(resolvedSource).catch(() => null);
+            }
+            const cacheKey = sha256(`${resolvedSource}\0${this.generationForCurrentConfig(this.config)}`);
+            const cached = this.sourceRefCache.get(cacheKey);
             if (cached) {
                 const state = this.states.get(stateKey(cached.documentId, cached.extractionFingerprint));
-                if (state && !state.closing && state.handles.has(cached.sourceId)) {
+                const statValid = isRemote
+                    || (currentStat && currentStat.isFile() && currentStat.mtimeMs === cached.mtimeMs && currentStat.size === cached.size);
+                if (state && !state.closing && state.handles.has(cached.sourceId) && statValid) {
+                    this.sourceRefCache.delete(cacheKey);
+                    this.sourceRefCache.set(cacheKey, cached);
                     return {
                         documentId: cached.documentId,
                         extractionFingerprint: cached.extractionFingerprint,
@@ -247,19 +280,41 @@ export class DocumentManager {
                         _envelopeExtractionFingerprint: cached.extractionFingerprint,
                     };
                 }
-                this.sourceRefCache.delete(args.source);
+                this.sourceRefCache.delete(cacheKey);
             }
-            const opened = await this.open({ source: args.source });
-            this.sourceRefCache.set(args.source, {
-                documentId: opened.documentId,
-                extractionFingerprint: opened.extractionFingerprint,
-                sourceId: opened.sourceId,
-            });
+            let pending = this.sourceRefInFlight.get(cacheKey);
+            if (!pending) {
+                pending = (async () => {
+                    const opened = await this.open({ source: args.source });
+                    const openedStat = isRemote ? null : await fs.stat(resolvedSource).catch(() => currentStat);
+                    const entry = {
+                        documentId: opened.documentId,
+                        extractionFingerprint: opened.extractionFingerprint,
+                        sourceId: opened.sourceId,
+                        resolvedPath: isRemote ? null : resolvedSource,
+                        mtimeMs: openedStat?.mtimeMs ?? null,
+                        size: openedStat?.size ?? null,
+                    };
+                    this.sourceRefCache.delete(cacheKey);
+                    this.sourceRefCache.set(cacheKey, entry);
+                    while (this.sourceRefCache.size > MAX_SOURCE_REF_CACHE) {
+                        this.sourceRefCache.delete(this.sourceRefCache.keys().next().value);
+                    }
+                    return entry;
+                })();
+                this.sourceRefInFlight.set(cacheKey, pending);
+                pending.finally(() => {
+                    if (this.sourceRefInFlight.get(cacheKey) === pending) {
+                        this.sourceRefInFlight.delete(cacheKey);
+                    }
+                }).catch(() => {});
+            }
+            const resolved = await pending;
             return {
-                documentId: opened.documentId,
-                extractionFingerprint: opened.extractionFingerprint,
-                _envelopeDocumentId: opened.documentId,
-                _envelopeExtractionFingerprint: opened.extractionFingerprint,
+                documentId: resolved.documentId,
+                extractionFingerprint: resolved.extractionFingerprint,
+                _envelopeDocumentId: resolved.documentId,
+                _envelopeExtractionFingerprint: resolved.extractionFingerprint,
             };
         }
         throw new PdfDecompilerError('invalid_input', 'Provide either documentId + extractionFingerprint, or source.');
@@ -796,113 +851,146 @@ export class DocumentManager {
     async searchFolder(args) {
         if (this.closing) throw new PdfDecompilerError('closed_document', 'The document manager is closing.');
         const folderPath = await resolveLocalDirectory(args.folder, this.config);
+        const folderLabel = path.basename(folderPath) || folderPath;
+        const denyRoots = (await Promise.all((this.config.denyRoots || []).map(root => fs.realpath(path.resolve(root)).catch(() => null)))).filter(Boolean);
         const maxFiles = Math.min(32, Math.max(1, args.maxFiles || 16));
         const recursive = Boolean(args.recursive);
         const pdfFiles = [];
         const skippedFiles = [];
-        const collect = async dir => {
+        const pushSkipped = (file, reason) => {
+            if (skippedFiles.length < MAX_SKIPPED_FILES) {
+                skippedFiles.push({ file, reason });
+            }
+        };
+        const collect = async (dir, depth = 0) => {
+            if (depth > MAX_FOLDER_DEPTH) return;
             const entries = (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
                 .sort((a, b) => a.name.localeCompare(b.name));
             for (const entry of entries) {
                 const full = path.join(dir, entry.name);
+                const resolvedFull = await fs.realpath(full).catch(() => full);
+                if (denyRoots.some(root => isPathInside(root, full) || isPathInside(root, resolvedFull))) {
+                    continue;
+                }
                 if (entry.isDirectory()) {
-                    if (recursive && pdfFiles.length < maxFiles) await collect(full);
+                    if (recursive && depth < MAX_FOLDER_DEPTH && pdfFiles.length < maxFiles) {
+                        await collect(full, depth + 1);
+                    }
                 } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.pdf')) {
                     if (pdfFiles.length < maxFiles) pdfFiles.push(full);
-                    else skippedFiles.push({ file: path.relative(folderPath, full), reason: 'max_files_limit' });
+                    else pushSkipped(path.relative(folderPath, full), 'max_files_limit');
                 }
             }
         };
-        await collect(folderPath);
+        await collect(folderPath, 0);
         const openedRefs = [];
+        const openedHandles = [];
         const searchedFiles = [];
-        for (const file of pdfFiles) {
-            try {
-                const ref = await this.resolveDocumentReference({ source: file });
-                openedRefs.push({ ...ref, file, label: path.relative(folderPath, file) });
-                searchedFiles.push(path.relative(folderPath, file));
-            } catch (error) {
-                skippedFiles.push({ file: path.relative(folderPath, file), reason: error.code || 'open_failed' });
-            }
-        }
         const strategy = args.strategy || 'full_text';
         const granularity = args.granularity || 'element';
         const compactCitations = args.citationDetail !== 'full';
         const budget = resolveBudget(args.budget);
-        if (!openedRefs.length) {
-            return {
-                folder: folderPath,
-                query: args.query,
-                strategy,
-                ...(granularity === 'page' ? { granularity } : {}),
-                ...(compactCitations ? { citationDetail: 'compact' } : {}),
-                searchedFiles,
-                skippedFiles,
-                documents: [],
-                results: [],
-                citations: [],
-                warnings: [],
-                omissions: [],
-                budget: { configured: budget, usage: { responseBytes: 0, estimatedTokens: 0 }, estimators: { text: 'utf8_bytes_divided_by_4' } },
-                nextCursor: null,
-                completion: { documentComplete: true, requestedScopeComplete: true, resultComplete: true },
-            };
-        }
-        const uniqueStates = [];
-        const seenKeys = new Set();
-        const labelByKey = new Map();
-        for (const ref of openedRefs) {
-            const key = stateKey(ref.documentId, ref.extractionFingerprint);
-            if (seenKeys.has(key)) continue;
-            const state = this.states.get(key);
-            if (!state || state.closing) continue;
-            seenKeys.add(key);
-            uniqueStates.push(state);
-            labelByKey.set(key, ref.label);
-        }
-        return this.withOperations(uniqueStates, async () => {
-            const indexes = [];
-            for (const state of uniqueStates) indexes.push(await this.bm25ForSearch(state));
-            const identity = ({ citation }) => stateKey(citation.documentId, citation.extractionFingerprint);
-            const elementsByDocument = new Map(uniqueStates.map(state => [stateKey(state.model.documentId, state.model.extractionFingerprint), state.indexes.elements]));
-            const terms = tokenize(args.query);
-            const rawResults = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', granularity, elementTypes: args.elementTypes });
-            const bounded = applyResultBudget(rawResults, searchSelectionBudget(args, budget), 0, {
-                pageKey: item => `${identity(item)}:${item.page}`,
-                omissionId: item => `${identity(item)}:${item.id}`,
-                prepare: result => {
-                    const hit = citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase');
-                    if (!compactCitations) return hit;
-                    const { citation, citations, ...evidence } = hit;
-                    const extras = citations?.filter(value => value !== citation);
-                    return { ...evidence, citation, ...(extras?.length ? { citations: extras } : {}) };
-                },
+        try {
+            for (const file of pdfFiles) {
+                try {
+                    const opened = await this.open({ source: file });
+                    openedHandles.push({
+                        documentId: opened.documentId,
+                        extractionFingerprint: opened.extractionFingerprint,
+                        sourceId: opened.sourceId,
+                    });
+                    openedRefs.push({
+                        documentId: opened.documentId,
+                        extractionFingerprint: opened.extractionFingerprint,
+                        file,
+                        label: path.relative(folderPath, file),
+                    });
+                    searchedFiles.push(path.relative(folderPath, file));
+                } catch (error) {
+                    if (error.code !== 'path_denied') {
+                        pushSkipped(path.relative(folderPath, file), error.code || 'open_failed');
+                    }
+                }
+            }
+            if (!openedRefs.length) {
+                return {
+                    folder: folderLabel,
+                    query: args.query,
+                    strategy,
+                    ...(granularity === 'page' ? { granularity } : {}),
+                    ...(compactCitations ? { citationDetail: 'compact' } : {}),
+                    searchedFiles,
+                    skippedFiles,
+                    documents: [],
+                    results: [],
+                    citations: [],
+                    warnings: [],
+                    omissions: [],
+                    budget: { configured: budget, usage: { responseBytes: 0, estimatedTokens: 0 }, estimators: { text: 'utf8_bytes_divided_by_4' } },
+                    nextCursor: null,
+                    completion: { documentComplete: true, requestedScopeComplete: true, resultComplete: true },
+                };
+            }
+            const uniqueStates = [];
+            const seenKeys = new Set();
+            const labelByKey = new Map();
+            for (const ref of openedRefs) {
+                const key = stateKey(ref.documentId, ref.extractionFingerprint);
+                if (seenKeys.has(key)) continue;
+                const state = this.states.get(key);
+                if (!state || state.closing) continue;
+                seenKeys.add(key);
+                uniqueStates.push(state);
+                labelByKey.set(key, ref.label);
+            }
+            return await this.withOperations(uniqueStates, async () => {
+                const indexes = [];
+                for (const state of uniqueStates) indexes.push(await this.bm25ForSearch(state));
+                const identity = ({ citation }) => stateKey(citation.documentId, citation.extractionFingerprint);
+                const elementsByDocument = new Map(uniqueStates.map(state => [stateKey(state.model.documentId, state.model.extractionFingerprint), state.indexes.elements]));
+                const terms = tokenize(args.query);
+                const rawResults = searchBm25AcrossDocuments(indexes, args.query, { phrase: strategy === 'phrase', granularity, elementTypes: args.elementTypes });
+                const bounded = applyResultBudget(rawResults, searchSelectionBudget(args, budget), 0, {
+                    pageKey: item => `${identity(item)}:${item.page}`,
+                    omissionId: item => `${identity(item)}:${item.id}`,
+                    prepare: result => {
+                        const hit = citeMatchingTableCell(result, elementsByDocument.get(identity(result)), terms, strategy === 'phrase');
+                        if (!compactCitations) return hit;
+                        const { citation, citations, ...evidence } = hit;
+                        const extras = citations?.filter(value => value !== citation);
+                        return { ...evidence, citation, ...(extras?.length ? { citations: extras } : {}) };
+                    },
+                });
+                const documents = uniqueStates.map(state => {
+                    const { documentId, extractionFingerprint } = state.model;
+                    const { unprocessedPages, uncertainPages } = textCoverage(state.model);
+                    return { documentId, extractionFingerprint, sourceLabel: labelByKey.get(stateKey(documentId, extractionFingerprint)) || documentId, unprocessedPages, uncertainPages };
+                });
+                const documentComplete = uniqueStates.every(state => completeDocument(state.model));
+                return {
+                    folder: folderLabel,
+                    query: args.query,
+                    strategy,
+                    ...(granularity === 'page' ? { granularity } : {}),
+                    ...(compactCitations ? { citationDetail: 'compact' } : {}),
+                    searchedFiles,
+                    skippedFiles,
+                    documents,
+                    results: bounded.items,
+                    citations: compactCitations ? [] : dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
+                    warnings: documents.some(d => d.unprocessedPages || d.uncertainPages)
+                        ? [{ code: 'search_text_coverage_incomplete', message: 'Some pages were unprocessed or may contain unread text.' }] : [],
+                    omissions: bounded.omissions,
+                    budget: { configured: budget, usage: bounded.usage, estimators: { text: 'utf8_bytes_divided_by_4' } },
+                    nextCursor: null,
+                    completion: { documentComplete, requestedScopeComplete: skippedFiles.length === 0 && documentComplete, resultComplete: bounded.nextOffset === null },
+                };
             });
-            const documents = uniqueStates.map(state => {
-                const { documentId, extractionFingerprint } = state.model;
-                const { unprocessedPages, uncertainPages } = textCoverage(state.model);
-                return { documentId, extractionFingerprint, sourceLabel: labelByKey.get(stateKey(documentId, extractionFingerprint)) || documentId, unprocessedPages, uncertainPages };
-            });
-            const documentComplete = uniqueStates.every(state => completeDocument(state.model));
-            return {
-                folder: folderPath,
-                query: args.query,
-                strategy,
-                ...(granularity === 'page' ? { granularity } : {}),
-                ...(compactCitations ? { citationDetail: 'compact' } : {}),
-                searchedFiles,
-                skippedFiles,
-                documents,
-                results: bounded.items,
-                citations: compactCitations ? [] : dedupe(bounded.items.flatMap(result => result.citations || [result.citation])),
-                warnings: documents.some(d => d.unprocessedPages || d.uncertainPages)
-                    ? [{ code: 'search_text_coverage_incomplete', message: 'Some pages were unprocessed or may contain unread text.' }] : [],
-                omissions: bounded.omissions,
-                budget: { configured: budget, usage: bounded.usage, estimators: { text: 'utf8_bytes_divided_by_4' } },
-                nextCursor: null,
-                completion: { documentComplete, requestedScopeComplete: skippedFiles.length === 0 && documentComplete, resultComplete: bounded.nextOffset === null },
-            };
-        });
+        } finally {
+            for (const handle of openedHandles) {
+                await this.closeDocument(handle).catch(() => {});
+            }
+        }
     }
 
     async getPages(args) {
@@ -1240,15 +1328,24 @@ export class DocumentManager {
     async verifyClaim(args) {
         const ref = await this.resolveDocumentReference(args);
         return this.withOperation(ref.documentId, ref.extractionFingerprint, async state => {
-            const elements = [];
+            const seenIds = new Set();
+            const uniqueElementIds = [];
             for (const elementId of args.elementIds || []) {
+                if (!seenIds.has(elementId)) {
+                    seenIds.add(elementId);
+                    uniqueElementIds.push(elementId);
+                }
+            }
+            const elements = [];
+            for (const elementId of uniqueElementIds) {
                 const element = state.indexes.elements.get(elementId);
                 if (!element) {
                     throw new PdfDecompilerError('stale_reference', `Cited element "${elementId}" does not exist in this extraction generation.`);
                 }
                 elements.push(element);
             }
-            const keyring = process.env.PDF_DECOMPILER_ATTESTATION_KEY || this.cache.cursorKeyring();
+            const keyring = process.env.PDF_DECOMPILER_ATTESTATION_KEY || deriveAttestationKeyring(this.cache.cursorKeyring());
+            const allowRemote = Boolean(this.config.verify?.allowRemote || process.env.PDF_DECOMPILER_VERIFY_ALLOW_REMOTE === '1');
             const result = await verifyClaimAgainstElements({
                 claim: args.claim,
                 documentId: state.model.documentId,
@@ -1257,6 +1354,7 @@ export class DocumentManager {
                 allModelElements: state.model.elements,
                 provider: args.provider || 'auto',
                 threshold: args.threshold ?? 0.75,
+                allowRemote,
                 keyring,
                 providerOptions: args._providerOptions || {},
             });
@@ -1314,7 +1412,18 @@ export class DocumentManager {
         timingMark('handle_release');
         this.closedHandles.set(sourceId, Date.now());
         while (this.closedHandles.size > 1024) this.closedHandles.delete(this.closedHandles.keys().next().value);
-        if (state.handles.size > 0) return { closed: true, sourceId, remainingHandles: state.handles.size, cacheDeleted: false, deletionVerified: true, completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true } };
+        if (state.handles.size > 0) {
+            return {
+                _envelopeDocumentId: state.model.documentId,
+                _envelopeExtractionFingerprint: state.model.extractionFingerprint,
+                closed: true,
+                sourceId,
+                remainingHandles: state.handles.size,
+                cacheDeleted: false,
+                deletionVerified: true,
+                completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true },
+            };
+        }
         state.closing = true;
         await this.waitForOperations(state);
         if (state.leaseId) await this.cache.releaseLease(state.leaseId);
@@ -1323,11 +1432,33 @@ export class DocumentManager {
         this.closedStates.add(key);
         if (this.closedStates.size > 1024) this.closedStates.delete(this.closedStates.values().next().value);
         if (this.currentGeneration.get(state.model.documentId) === state.model.extractionFingerprint) this.currentGeneration.delete(state.model.documentId);
+        for (const [src, entry] of this.sourceRefCache.entries()) {
+            if (entry.documentId === state.model.documentId && entry.extractionFingerprint === state.model.extractionFingerprint) {
+                this.sourceRefCache.delete(src);
+            }
+        }
+        state.derivedAssets?.clear();
+        state.bm25Promise = null;
+        state.semantic = null;
+        state.pdfBytes = null;
         let deletion = { deleted: false, verified: true };
-        if (args.deleteCache) deletion = await this.cache.deleteGeneration(state.model.documentId, state.model.extractionFingerprint, { ignoreMissing: true, reason: 'deleted' });
-        else await this.cache.cleanupDocumentState(state.model.documentId, state.model.extractionFingerprint);
+        if (args.deleteCache) {
+            await closeRenderWorkerPool();
+            deletion = await this.cache.deleteGeneration(state.model.documentId, state.model.extractionFingerprint, { ignoreMissing: true, reason: 'deleted' });
+        } else {
+            await this.cache.cleanupDocumentState(state.model.documentId, state.model.extractionFingerprint);
+        }
         timingMark(args.deleteCache ? 'cache_deletion' : 'resource_cleanup');
-        return { closed: true, sourceId, remainingHandles: 0, cacheDeleted: deletion.deleted, deletionVerified: deletion.verified, completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true } };
+        return {
+            _envelopeDocumentId: state.model.documentId,
+            _envelopeExtractionFingerprint: state.model.extractionFingerprint,
+            closed: true,
+            sourceId,
+            remainingHandles: 0,
+            cacheDeleted: deletion.deleted,
+            deletionVerified: deletion.verified,
+            completion: { documentComplete: completeDocument(state.model), requestedScopeComplete: true, resultComplete: true },
+        };
     }
 
     async close() {
@@ -1341,6 +1472,8 @@ export class DocumentManager {
         }
         this.states.clear();
         this.currentGeneration.clear();
+        this.sourceRefCache.clear();
+        this.sourceRefInFlight.clear();
         await closeRenderWorkerPool();
         await this.cache.close();
     }

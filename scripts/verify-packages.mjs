@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,16 +8,38 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { run } from './lib/process.mjs';
 
+function resolveNpmCommand() {
+    const candidates = [
+        process.env.npm_execpath,
+        path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+        path.resolve(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    ].filter(candidate => candidate && /(?:^|[\\/])npm-cli\.[cm]?js$/i.test(candidate) && existsSync(candidate));
+    if (candidates.length) {
+        return { command: process.execPath, prefixArgs: [candidates[0]], shell: false };
+    }
+    return { command: process.platform === 'win32' ? 'npm.cmd' : 'npm', prefixArgs: [], shell: process.platform === 'win32' };
+}
+
 const repository = path.resolve('.');
 const { name, version } = JSON.parse(await fs.readFile('package.json', 'utf8'));
 const artifactBase = `${name}-${version}`;
 const output = path.resolve(process.argv[2] || path.join(repository, 'artifacts'));
+if (output === repository || repository.startsWith(`${output}${path.sep}`)) {
+    throw new Error(`Refusing to clear unsafe output directory: ${output}`);
+}
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-decompiler-package-'));
 const stage = path.join(work, 'mcpb-stage');
 const unpacked = path.join(work, 'mcpb-unpacked');
-const npmCli = process.env.npm_execpath || path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+const npmInvocation = resolveNpmCommand();
 const mcpbCli = path.join(repository, 'node_modules', '@anthropic-ai', 'mcpb', 'dist', 'cli', 'cli.js');
 const npmEnvironment = { ...process.env, npm_config_cache: path.join(work, 'npm-cache') };
+
+function runNpm(args, options = {}) {
+    return run(npmInvocation.command, [...npmInvocation.prefixArgs, ...args], {
+        ...options,
+        ...(npmInvocation.shell ? { shell: true } : {}),
+    });
+}
 
 async function sha256(target) {
     return createHash('sha256').update(await fs.readFile(target)).digest('hex');
@@ -36,8 +59,19 @@ async function verifyNpmInstall(npmTarball) {
     const fixtures = path.join(repository, 'test', 'fixtures', 'generated');
     await fs.mkdir(consumer);
     await fs.writeFile(path.join(consumer, 'package.json'), '{"private":true}\n');
-    await run(process.execPath, [npmCli, 'install', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund', npmTarball],
+    await runNpm(['install', '--ignore-scripts', '--no-audit', '--no-fund', npmTarball],
         { cwd: consumer, timeout: 120_000, env: npmEnvironment });
+
+    const binPath = path.join(consumer, 'node_modules', '.bin', process.platform === 'win32' ? 'pdf-decompiler.cmd' : 'pdf-decompiler');
+    const versionCheck = await run(binPath, ['--version'], { cwd: consumer, ...(process.platform === 'win32' ? { shell: true } : {}) });
+    assert.equal(versionCheck.stdout.trim(), version);
+
+    await run(process.execPath, [
+        '--input-type=module',
+        '-e',
+        "import assert from 'node:assert/strict'; import * as verify from 'pdf-decompiler/verify'; assert.equal(typeof (verify.verifyClaim ?? verify.verifyClaimAgainstElements), 'function'); assert.equal(typeof verify.verifyAttestation, 'function');",
+    ], { cwd: consumer });
+
     const client = new Client({ name: 'package-verification', version });
     const transport = new StdioClientTransport({
         command: process.execPath,
@@ -51,6 +85,14 @@ async function verifyNpmInstall(npmTarball) {
         const result = await client.callTool({ name: 'pdf_get_pages', arguments: { documentId, extractionFingerprint, mode: 'text', pages: [1] } });
         assert.ok(!result.isError, JSON.stringify(result.structuredContent));
         assert.ok(result.structuredContent.data.elements.some(element => element.text?.includes('Right column eight')));
+        const rendered = await client.callTool({
+            name: 'pdf_render_page',
+            arguments: { documentId, extractionFingerprint, page: 1, format: 'png', imageDelivery: 'inline', maxDimension: 512 },
+        });
+        assert.ok(!rendered.isError, JSON.stringify(rendered.structuredContent));
+        assert.equal(rendered.structuredContent.data.mimeType, 'image/png');
+        assert.ok(rendered.structuredContent.data.width > 0 && rendered.structuredContent.data.height > 0);
+        assert.ok(rendered.content?.some(block => block.type === 'image' && block.mimeType === 'image/png' && block.data?.length > 0));
     } finally {
         await client.close();
     }
@@ -59,10 +101,11 @@ async function verifyNpmInstall(npmTarball) {
 try {
     await fs.rm(output, { recursive: true, force: true });
     await fs.mkdir(output, { recursive: true });
-    const packed = JSON.parse((await run(process.execPath, [npmCli, 'pack', '--json', '--pack-destination', output], { cwd: repository, env: npmEnvironment })).stdout);
+    const packed = JSON.parse((await runNpm(['pack', '--json', '--pack-destination', output], { cwd: repository, env: npmEnvironment })).stdout);
     const npmResult = packed[0];
     const npmTarball = path.join(output, npmResult.filename);
     const npmFiles = npmResult.files.map(file => file.path).sort();
+    assert.ok(npmFiles.includes('skills/pdf-decompiler/SKILL.md'), 'npm tarball is missing skills/pdf-decompiler/SKILL.md');
     const prohibitedNpm = npmFiles.filter(file => /(?:^|\/)(?:test|node_modules|artifacts)(?:\/|$)|\.(?:pdf|zip|mcpb)$/i.test(file));
     if (prohibitedNpm.length) throw new Error(`Prohibited npm files: ${prohibitedNpm.join(', ')}`);
     await verifyNpmInstall(npmTarball);
@@ -70,7 +113,7 @@ try {
     await fs.mkdir(stage, { recursive: true });
     for (const file of npmFiles) await copyRelative(file);
     for (const file of ['package-lock.json', 'manifest.json', '.mcpbignore']) await copyRelative(file);
-    await run(process.execPath, [npmCli, 'ci', '--omit=dev', '--ignore-scripts'], { cwd: stage, timeout: 120_000, env: npmEnvironment });
+    await runNpm(['ci', '--omit=dev', '--ignore-scripts'], { cwd: stage, timeout: 120_000, env: npmEnvironment });
     const manifestPath = path.join(stage, 'manifest.json');
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
     manifest.compatibility.platforms = [process.platform];

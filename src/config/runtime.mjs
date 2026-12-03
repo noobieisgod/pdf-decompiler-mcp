@@ -55,7 +55,9 @@ export function loadConfig(overrides = {}) {
     const ocrPolicy = overrides.ocrPolicy || env.PDF_DECOMPILER_OCR_POLICY || 'auto';
     if (!['auto', 'off', 'required'].includes(ocrPolicy)) throw new Error('ocrPolicy must be auto, off, or required');
     const ocrEngine = overrides.ocrEngine || env.PDF_DECOMPILER_OCR_ENGINE || 'tesseract';
-    if (!['tesseract', 'rapidocr', 'onnx'].includes(ocrEngine)) throw new Error('ocrEngine must be tesseract, rapidocr, or onnx');
+    if (!['tesseract', 'rapidocr', 'onnx'].includes(ocrEngine)) {
+        throw new Error('ocrEngine must be tesseract|rapidocr|onnx');
+    }
     const rapidocrPython = overrides.rapidocrPython !== undefined ? overrides.rapidocrPython : (env.PDF_DECOMPILER_RAPIDOCR_PYTHON || null);
     if (rapidocrPython !== null && (typeof rapidocrPython !== 'string' || !rapidocrPython.trim())) {
         throw new Error('rapidocrPython must be a non-empty executable path when provided.');
@@ -92,6 +94,13 @@ export function loadConfig(overrides = {}) {
         semantic: {
             enabled: overrides.semanticEnabled ?? parseBoolean(env.PDF_DECOMPILER_SEMANTIC_ENABLED),
             allowDownload: overrides.semanticAllowDownload ?? parseBoolean(env.PDF_DECOMPILER_SEMANTIC_ALLOW_DOWNLOAD),
+        },
+        verify: {
+            allowRemote: Boolean(
+                overrides.verifyAllowRemote
+                ?? overrides.allowRemoteVerify
+                ?? (env.PDF_DECOMPILER_VERIFY_ALLOW_REMOTE === '1'),
+            ),
         },
         cursorTtlMs: number(overrides.cursorTtlMs ?? env.PDF_DECOMPILER_CURSOR_TTL_MS ?? 3_600_000, 'cursorTtlMs'),
         markdown: {

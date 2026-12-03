@@ -100,6 +100,16 @@ export function buildMcidMapAndRawItems(textContentItems, viewport) {
         const yTop = bbox?.y ?? 0;
         const width = bbox?.width ?? 0;
         const height = bbox?.height ?? 0;
+        let fontSize = Number(item.height || 0);
+        let offPage = false;
+        if (Array.isArray(item.transform) && item.transform.length >= 6 && Array.isArray(viewport?.transform)) {
+            const [a, b, c, d, tx, ty] = multiplyTransform(viewport.transform, item.transform);
+            const transformedSize = Math.hypot(a, b) || Math.hypot(c, d);
+            if (transformedSize > 0) fontSize = transformedSize;
+            const vpW = viewport.width || 1000;
+            const vpH = viewport.height || 1000;
+            offPage = tx < -50 || ty < -50 || tx > vpW + 50 || ty > vpH + 50;
+        }
         const vertical = item.dir === 'ttb' && bbox && runsDownPage(item, viewport);
         const entry = {
             str: item.str,
@@ -108,6 +118,8 @@ export function buildMcidMapAndRawItems(textContentItems, viewport) {
             w: width,
             h: height || 12,
             bbox,
+            fontSize,
+            ...(offPage ? { offPage: true } : {}),
             ...(vertical ? { vertical: true } : {}),
             mcid: markedContent.at(-1) ?? item.markedContentId ?? null,
         };

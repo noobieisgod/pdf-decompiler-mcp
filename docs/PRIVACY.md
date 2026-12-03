@@ -1,6 +1,18 @@
 # Privacy and Cache Lifecycle
 
-PDF Decompiler MCP has no telemetry. It does not call an AI service. Network access occurs only when the caller opens an HTTPS PDF or when semantic model download is explicitly enabled.
+PDF Decompiler has no telemetry. Local extraction, BM25 indexing, OCR, and Stage 1 deterministic claim verification run offline with zero outbound network calls.
+
+## Network access and claim verification (`pdf_verify_claim`)
+
+Outbound network access occurs **only** when explicitly triggered by the caller or administrator:
+
+1. **HTTPS PDF sources:** Opening an `https://` URL via `pdf_open` / `source` (subject to DNS-pinned SSRF checks).
+2. **Optional semantic embedding download:** Downloading the pinned local embedding model when `PDF_DECOMPILER_SEMANTIC_ENABLED=true` and `PDF_DECOMPILER_SEMANTIC_ALLOW_DOWNLOAD=true` are both set.
+3. **Optional PP-OCRv5 model installation:** Running `pdf-decompiler ocr install` to fetch pinned-commit, SHA-256 verified Apache-2.0 ONNX OCR models.
+4. **Opt-in Stage 2 remote claim verification:** **`pdf_verify_claim` (`pdf-decompiler verify`) is strictly offline by default.** With `provider: "auto"` (the default), it runs **Stage 1 deterministic verification only** — even if `TYPESAFE_API_KEY` or other provider keys exist in the environment. Outbound HTTPS calls to TypeSafe AI `Jev` or other Stage 2 decision models (`gemini-decisions`, `openai-compat`) occur **only** with explicit opt-in:
+   - Passing an explicit remote provider (`provider: "jev"`, `"gemini-decisions"`, or `"openai-compat"`), **or**
+   - Explicitly authorizing remote auto-escalation via `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` (or `--allow-remote-verify`) alongside `TYPESAFE_API_KEY`.
+   When Stage 2 remote verification is invoked, only the claim text and the bounded cited element text/table context (never the full PDF or local paths) are transmitted to the configured verifier endpoint.
 
 ## Data stored
 

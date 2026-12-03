@@ -1,18 +1,19 @@
 # Architecture
 
-PDF Decompiler MCP is a native ESM, local stdio server. It uses the official MCP TypeScript SDK v2 packages, a hybrid MuPDF and PDF.js extractor, a canonical generation model, a content-addressed cache, and bounded retrieval.
+PDF Decompiler (`pdf-decompiler`) is a native ESM, local-first PDF evidence, retrieval, and claim-verification engine shipping a unified CLI, Agent Skill, and local stdio MCP server (`SCHEMA_VERSION = "4.0.0"`, `EXTRACTION_REVISION = 41`). It uses the official MCP TypeScript SDK v2 packages, an Apache-2.0 hybrid **PDFium WASM** (`@hyzyla/pdfium`) and **PDF.js** (`pdfjs-dist`) extractor, a canonical generation model, a content-addressed cache, bounded retrieval, and a two-stage Verifiable Claim Gate. (MuPDF was removed in v4.0.0 to eliminate AGPL copyleft dependencies.)
 
 ## Processing flow
 
-1. `pdf_open` validates a local real path or an HTTPS source.
+1. `pdf_open` (or a one-shot `source` call) validates a local real path (confined within `--allow-root` / `--deny-root`, optionally intersected with MCP `roots/list`) or a DNS-pinned HTTPS source.
 2. The exact PDF bytes produce `documentId = doc_<sha256>`.
 3. Schema, extractor, dependency, OCR, and relevant extraction settings produce `extractionFingerprint`.
-4. A child process extracts pages with hard document, page, deadline, image, output, and decompressed-result limits. Native memory enforcement is classified per platform.
-5. PDF.js viewport transforms normalize text spans, annotation rectangles, links, raster placements, OCR words, and table cells into displayed-page coordinates.
-6. Extraction output becomes deterministic page, block, table, cell, figure, annotation, link, asset, warning, diagnostic, and citation records.
-7. BM25 is built immediately. Semantic indexing is optional, lazy, and disabled by default.
-8. Tools retrieve bounded subsets. Signed cursors continue results without placing queries or paths in their payload.
+4. An isolated child worker (`src/runtime/extract-worker.mjs`) extracts pages with hard document, page, deadline, image, output, and decompressed-result limits. Native memory enforcement is classified per platform (`prlimit --as` on Linux; sampled aggregate working-set tree termination on Windows/macOS).
+5. The hybrid backend (`src/backend/hybrid-document-backend.mjs`) pairs **PDF.js** (text spans, font-encoding inspection, links, annotations, metadata, outlines, and **lazy** DrawOPS CTM vector path extraction in `src/backend/pdfjs-vectors.mjs` with Form XObject support) with **PDFium WASM** (`src/backend/pdfium-runtime.mjs`) for pooled, clipped page raster rendering and deterministic page-handle cleanup. PDF.js viewport transforms normalize text spans, annotation rectangles, links, raster placements, OCR words, and table cells into displayed-page coordinates.
+6. Extraction output becomes deterministic page, block, table, cell, figure, annotation, link, asset, warning (including `hidden_text_suspected` prompt-injection diagnostics), diagnostic, and citation records.
+7. An inverted-postings BM25 index (`BM25_INDEX_VERSION = 5`) is built on demand or loaded from cache. Semantic indexing (`semantic.bin` packed `Float32Array` persistence) is optional, lazy, and disabled by default.
+8. Retrieval tools return bounded subsets. Signed cursors continue results without placing queries or paths in their payload.
 9. Assets, renders, and derived Markdown use immutable generation-bound `pdf-decompiler://` resource URIs.
+10. `pdf_verify_claim` runs Stage 1 local deterministic checks (plus Stage 2 opt-in remote decision models only when explicitly enabled) and returns a domain-separated HMAC-SHA256 signed attestation.
 
 ## Canonical format 4
 
@@ -60,7 +61,19 @@ Extraction revision 33 adds bounded MuPDF page-vector extraction (`withMupdfPage
 
 Extraction revision 34 hardens vector table bounds (`VECTOR_TABLE_LIMITS`, abort-early fail-soft vector/glyph sentinels in `withMupdfPageVectors`, post-expansion row/cell caps, `O(log(R+C))` cell-grid indexing, and exact `assignedSources` text preservation), caps initial OCR and visual-fallback render scale on oversized-coordinate pages (`Math.max(viewport.width, viewport.height) > maxOcrRetryDim`, resolving the OmniDocBench `7,606.5 × 10,756.5 pt` `subprocess_memory_limit` failure without changing memory limits), and requires alphabetic prose on the right side of wide OCR gutters in `src/extract/ocr.mjs` so scanned financial tables are not split into bare-number column strips before `extractScannedTables`.
 
-Extraction revision 35 adds a bounded opt-in local RapidOCR provider (`ocrEngine: 'rapidocr'`, keeping `'tesseract'` as default; configured via `PDF_DECOMPILER_OCR_ENGINE`, `PDF_DECOMPILER_RAPIDOCR_PYTHON`, `PDF_DECOMPILER_OCR_THREADS` or `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`) running offline in an isolated `python -I` worker (`src/extract/rapidocr-worker.py`, `src/extract/ocr-rapidocr.mjs`) with bundled Apache-2.0 PP-OCRv6 Small ONNX weights, serialized per-session queuing, per-page deadlines with `SIGKILL` cleanup, separate cache generation fingerprints when active, and explicit `ocr_uncertain_numbers` warnings for numeric lines below 90% confidence. Revision 35 also adds bounded raster rule extraction (`src/extract/raster-rules.mjs`) wired into generalized lattice and booktabs reconstruction (`src/extract/vector-lattice-tables.mjs`, refined with wrapped-cell subdivision guards and multi-column prose-band separation) for both opt-in RapidOCR and default Tesseract scanned-table fallback. See [OCR experiments](OCR-EXPERIMENTS.md) and [Vector table experiments](TABLE-EXPERIMENTS.md).
+Extraction revision 35 (historical v3.x) added a bounded opt-in local RapidOCR provider (`ocrEngine: 'rapidocr'`, keeping `'tesseract'` as default; configured via `PDF_DECOMPILER_OCR_ENGINE`, `PDF_DECOMPILER_RAPIDOCR_PYTHON`, `PDF_DECOMPILER_OCR_THREADS` or `--ocr-engine`, `--rapidocr-python`, `--ocr-threads`) running offline in an isolated `python -I` worker (`src/extract/rapidocr-worker.py`, `src/extract/ocr-rapidocr.mjs`), plus bounded raster rule extraction (`src/extract/raster-rules.mjs`). See [OCR experiments](OCR-EXPERIMENTS.md) and [Vector table experiments](TABLE-EXPERIMENTS.md).
+
+### v4.0+ Hybrid PDFium WASM + PDF.js Backend (`EXTRACTION_REVISION = 41`)
+
+- **Apache-2.0 hybrid backend (`src/backend/hybrid-document-backend.mjs`):** Replaces AGPL MuPDF with Chromium **PDFium WASM** (`@hyzyla/pdfium`, `src/backend/pdfium-runtime.mjs`) for pooled, clipped page raster rendering (with deterministic page-handle cleanup after each render) and **PDF.js** (`pdfjs-dist`, `src/backend/pdfjs-backend.mjs`, `src/backend/pdfjs-vectors.mjs`) for text spans, font-encoding inspection, links, annotations, metadata, outlines, and **lazy** DrawOPS CTM vector path extraction (including Form XObjects, initialized only when vector evidence is needed).
+- **Pure-Node ONNX PP-OCR (`ocrEngine: "onnx"`):** In addition to default Tesseract CLI and opt-in Python RapidOCR, v4.0+ adds an isolated pure-Node ONNX PP-OCR worker (`src/extract/ppocr-worker.mjs`, `src/extract/ocr-onnx-node.mjs`) backed by the optional peer dependency `onnxruntime-node` and pinned-commit SHA-256 verified Apache-2.0 PP-OCRv5 mobile models (`src/extract/ocr-models.mjs`, installed via `pdf-decompiler ocr install`).
+- **Prompt-injection & encoding diagnostics:** `src/extract/page-processor.mjs` emits `hidden_text_suspected` when microscopic (`<2 pt`) or off-page text exceeds threshold or matches prompt-injection patterns, and `unmapped_font_encoding` when PDF.js text spans contain high ratios of replacement/control characters without flagging intentional Private Use Area glyphs.
+
+## Verifiable Claim Gate (`src/verify/`)
+
+- **Stage 1 — Local Deterministic Verification (`src/verify/deterministic.mjs`):** Validates that cited `elementIds` exist in the exact canonical generation, verifies numeric grounding against source text and `tableContext`, checks table scale units (`(in thousands/millions/billions)`), accounting-negative signs `(15.0)`, temporal/year matching, and derived arithmetic (`sum`, `difference`, `ratio`, `share %`, `% change`). Hard contradictions resolve locally in `~0–1 ms`.
+- **Stage 2 — Opt-In Remote Decision Models (`src/verify/claim-gate.mjs`):** `provider: "auto"` stays strictly offline deterministic unless `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` (or `--allow-remote-verify`) is explicitly set, or a remote provider (`"jev"`, `"gemini-decisions"`, `"openai-compat"`) is explicitly selected.
+- **Cryptographic Attestation (`src/verify/attestation.mjs`):** Signs verdicts with domain-separated HMAC-SHA256 keys (distinct from cursor-signing keys) binding `claimSha256`, `verdict`, `confidence`, `provider`, `documentId`, `extractionFingerprint`, `elementIds`, and `sourceDigests`, verifiable offline via `verifyAttestation()` (`pdf-decompiler/verify`), `pdf-decompiler gate`, and `examples/hooks/verify-claims-hook.mjs`.
 
 ## Canonical identity contract
 
@@ -98,7 +111,7 @@ Every successful open also creates a random process-local `sourceId`. Multiple h
 
 ## Retrieval
 
-BM25 tokenizes Unicode text with NFKC normalization, persists term positions and document lengths, and indexes blocks, tables and cells, OCR text, captions, annotations, metadata, and outline entries. Neighboring snippets use references to indexed text instead of duplicating it. The first search loads or builds the index. Page reads can use a canonical generation without reading or writing a BM25 index. Page-granularity search (`BM25_SEARCH_REVISION = 4`) prioritizes exact phrase occurrences, then page-IDF-weighted distinct-term coverage combined with soft page BM25 and best-element BM25, and anchors long non-phrase excerpts on the highest-page-IDF matched token. Ordering is score, page, reading order, then ID. Semantic search uses cosine-equivalent dot product over normalized vectors. Hybrid search uses reciprocal-rank fusion with `k = 60`.
+BM25 (`BM25_INDEX_VERSION = 5`) tokenizes Unicode text with NFKC normalization into an inverted postings index, persists term positions and document lengths, and indexes blocks, tables and cells, OCR text, captions, annotations, metadata, and recursive nested outline entries with field boosts. Neighboring snippets use references to indexed text instead of duplicating it. The first search loads or builds the index. Page reads can use a canonical generation without reading or writing a BM25 index. Page-granularity search (`BM25_SEARCH_REVISION = 4`) prioritizes exact phrase occurrences, then page-IDF-weighted distinct-term coverage combined with soft page BM25 and best-element BM25, and anchors long non-phrase excerpts on the highest-page-IDF matched token. Ordering is score, page, reading order, then ID. Semantic search persists normalized `Float32Array` embeddings in packed binary `semantic.bin` format and scores via dot product. Hybrid search uses reciprocal-rank fusion with `k = 60` and deduplicates grouped vs. ungrouped IDs.
 
 The three page modes are:
 
@@ -116,6 +129,6 @@ Canonical JSON remains authoritative. Markdown is a deterministic projection sel
 
 ## MCP behavior
 
-All tools return a structured envelope and compact JSON text fallback. Rendering returns an inline MCP image only after explicit `imageDelivery: "inline"`. The protocol has no generic negotiated inline-image capability, so `auto` conservatively returns a resource link and a textual URI. Resources are read-only.
+The MCP server exposes 10 tools (`SCHEMA_VERSION = "4.0.0"`) with `compact` citation/structured defaults and one-shot `source` support. All tools return a structured envelope and compact JSON text fallback. Rendering returns an inline MCP image only after explicit `imageDelivery: "inline"`. The protocol has no generic negotiated inline-image capability, so `auto` conservatively returns a resource link and a textual URI. Resources are read-only. When clients expose `roots/list`, `file://` workspace roots are intersected with configured `--allow-root` and `--deny-root` rules and never widen the server's allowlist.
 
-The stdio entry uses the official server transport from MCP TypeScript SDK 2.0.0. Automated tests cover SDK client discovery and structured results, plus a raw `2025-06-18` initialization. Compatibility claims are limited to the exact versions and behaviors recorded in [Client Compatibility](CLIENT-COMPATIBILITY.md).
+The stdio entry uses the official server transport from MCP TypeScript SDK 2.x. Automated tests cover SDK client discovery and structured results, plus a raw `2025-06-18` initialization. Compatibility claims are limited to the exact versions and behaviors recorded in [Client Compatibility](CLIENT-COMPATIBILITY.md).

@@ -1,9 +1,12 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import pkg from '../../package.json' with { type: 'json' };
 import { timingComplete, timingContext, timingMark, timingSnapshot } from '../runtime/timing.mjs';
 import { PdfDecompilerError, publicError } from '../core/errors.mjs';
 import { estimatedTokensForBytes, resolveBudget } from '../runtime/budget.mjs';
+import { isPathInside } from '../security/source.mjs';
 import {
     CloseSchema,
     DocumentInfoSchema,
@@ -81,6 +84,34 @@ function encodeCompactSummary(summary, maxBytes = 2048) {
 function compactText(value) {
     const data = value.data || {};
     if (data.error) return JSON.stringify({ operation: value.operation, error: data.error, completion: value.completion });
+    if (value.operation === 'pdf_verify_claim') {
+        const findings = Array.isArray(data.findings)
+            ? data.findings.slice(0, 5).map(f => ({ code: f.code, severity: f.severity, message: f.message }))
+            : [];
+        const attestation = data.attestation
+            ? {
+                algorithm: data.attestation.algorithm,
+                keyId: data.attestation.keyId,
+                signaturePrefix: typeof data.attestation.signature === 'string' ? data.attestation.signature.slice(0, 16) : undefined,
+            }
+            : null;
+        return encodeCompactSummary({
+            schemaVersion: value.schemaVersion,
+            operation: value.operation,
+            documentId: value.documentId,
+            extractionFingerprint: value.extractionFingerprint,
+            verdict: data.verdict,
+            confidence: data.confidence,
+            provider: data.provider,
+            model: data.model,
+            rationale: typeof data.rationale === 'string' ? data.rationale.slice(0, 500) : undefined,
+            findingCount: data.findings?.length ?? 0,
+            findings,
+            verifiedElementIds: data.verifiedElementIds,
+            attestation,
+            completion: value.completion,
+        });
+    }
     if (data.outputFormat === 'markdown') {
         return encodeCompactSummary({
             schemaVersion: value.schemaVersion,
@@ -171,10 +202,11 @@ function stabilizeResult(result, { inlineImageTokens = null } = {}) {
     throw new PdfDecompilerError('response_budget_exceeded', 'The complete MCP response budget accounting did not stabilize. Reduce the requested scope.');
 }
 
-function toolHandler(operation, managerCall, { assetResult = false } = {}) {
+function toolHandler(operation, managerCall, { assetResult = false, waitForRoots = null } = {}) {
     return async args => timingContext(operation, async () => {
         timingMark('request_receipt');
         try {
+            if (waitForRoots) await waitForRoots();
             const requestedBudget = BUDGETED_OPERATIONS.has(operation) ? resolveBudget(args.budget) : null;
             const requestedBytes = requestedBudget?.responseBytes ?? 1_000_000;
             const requestedTokens = requestedBudget?.estimatedTokens ?? Infinity;
@@ -239,6 +271,17 @@ function toolHandler(operation, managerCall, { assetResult = false } = {}) {
     });
 }
 
+function isFilesystemRoot(localPath) {
+    const resolved = path.resolve(localPath);
+    const parsed = path.parse(resolved);
+    if (resolved === parsed.root) return true;
+    if (process.platform === 'win32') {
+        if (/^[A-Za-z]:[\\/]?$/.test(resolved)) return true;
+        if (/^\\\\[^\\/]+[\\/][^\\/]+[\\/]?$/.test(resolved)) return true;
+    }
+    return resolved === path.dirname(resolved);
+}
+
 export function createServer(manager) {
     const server = new McpServer({
         name: 'pdf-decompiler-mcp',
@@ -248,35 +291,85 @@ export function createServer(manager) {
         instructions: 'Use low-context cited retrieval first: pass source directly to pdf_search, pdf_get_pages, or pdf_render_page for one-shot access (reusing session handles automatically), or call pdf_open for explicit lifecycle control and pdf_search_folder to search a local PDF folder. pdf_search defaults to compact citations; use granularity "page" for broad navigation. Read target pages with pdf_get_pages using mode "text", outputFormat "markdown", and citationDetail "compact", or structured mode with detail "compact". Read full tables with pdf_get_element. Use pdf_verify_claim to verify high-stakes quantitative or factual claims against cited canonical elements and obtain signed HMAC-SHA256 attestations. Close every explicitly opened sourceId when finished.',
     });
 
-    // MCP roots/list workspace auto-authorization (retaining deny-by-default when no roots or allowRoots are present)
+    const operatorAllowRoots = [...(manager.config?.allowRoots || [])];
+    let rootsReadyPromise = null;
+    let rootsSyncSeq = 0;
+
+    // MCP roots/list workspace auto-authorization (never widening operator --allow-root)
     const syncClientRoots = async () => {
+        const seq = ++rootsSyncSeq;
         try {
             if (typeof server.server?.listRoots !== 'function') return;
             const caps = server.server.getClientCapabilities?.();
             if (!caps?.roots) return;
             const { roots } = await server.server.listRoots();
+            if (seq !== rootsSyncSeq) return;
             const localRoots = [];
             for (const root of roots || []) {
                 if (typeof root?.uri === 'string' && root.uri.startsWith('file://')) {
                     try {
-                        localRoots.push(fileURLToPath(root.uri));
+                        const localPath = fileURLToPath(root.uri);
+                        if (!isFilesystemRoot(localPath)) localRoots.push(localPath);
                     } catch { /* ignore malformed URI */ }
                 }
             }
-            if (localRoots.length && typeof manager.registerWorkspaceRoots === 'function') {
-                manager.registerWorkspaceRoots(localRoots);
+            if (operatorAllowRoots.length > 0) {
+                const canonicalOpRoots = await Promise.all(
+                    operatorAllowRoots.map(r => fs.realpath(path.resolve(r)).catch(() => path.resolve(r))),
+                );
+                const accepted = [];
+                for (const candidate of localRoots) {
+                    const resolvedCandidate = await fs.realpath(path.resolve(candidate)).catch(() => path.resolve(candidate));
+                    if (!isFilesystemRoot(resolvedCandidate)
+                        && canonicalOpRoots.some(opRoot => isPathInside(opRoot, resolvedCandidate))) {
+                        accepted.push(resolvedCandidate);
+                    }
+                }
+                if (accepted.length && typeof manager.registerWorkspaceRoots === 'function') {
+                    manager.registerWorkspaceRoots(accepted);
+                }
+            } else {
+                if (Array.isArray(manager.config?.allowRoots)) {
+                    manager.config.allowRoots = [];
+                }
+                if (localRoots.length && typeof manager.registerWorkspaceRoots === 'function') {
+                    manager.registerWorkspaceRoots(localRoots);
+                }
             }
         } catch {
             // Clients that do not implement roots/list simply fall back to explicit allowRoots.
+        }
+    };
+    const waitForRoots = async () => {
+        if (!rootsReadyPromise) return;
+        let timer;
+        try {
+            await Promise.race([
+                rootsReadyPromise,
+                new Promise(resolve => {
+                    timer = setTimeout(resolve, 500);
+                    timer.unref?.();
+                }),
+            ]);
+        } finally {
+            if (timer) clearTimeout(timer);
         }
     };
     if (server.server) {
         const previousInitialized = server.server.oninitialized;
         server.server.oninitialized = (...initArgs) => {
             previousInitialized?.(...initArgs);
-            void syncClientRoots();
+            rootsReadyPromise = syncClientRoots();
         };
+        if (typeof server.server.setNotificationHandler === 'function') {
+            server.server.setNotificationHandler('notifications/roots/list_changed', () => {
+                rootsReadyPromise = syncClientRoots();
+            });
+        }
     }
+
+    const registerToolHandler = (operation, managerCall, options = {}) =>
+        toolHandler(operation, managerCall, { ...options, waitForRoots });
 
     server.registerTool('pdf_open', {
         title: 'Open and decompose PDF',
@@ -284,7 +377,7 @@ export function createServer(manager) {
         inputSchema: OpenSchema,
         outputSchema: OutputSchemas.pdf_open,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_open', args => manager.open(args)));
+    }, registerToolHandler('pdf_open', args => manager.open(args)));
 
     server.registerTool('pdf_document_info', {
         title: 'Get PDF document information',
@@ -292,7 +385,7 @@ export function createServer(manager) {
         inputSchema: DocumentInfoSchema,
         outputSchema: OutputSchemas.pdf_document_info,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_document_info', args => manager.documentInfo(args)));
+    }, registerToolHandler('pdf_document_info', args => manager.documentInfo(args)));
 
     server.registerTool('pdf_search', {
         title: 'Search decomposed PDF',
@@ -300,7 +393,7 @@ export function createServer(manager) {
         inputSchema: SearchSchema,
         outputSchema: OutputSchemas.pdf_search,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_search', args => manager.search(args)));
+    }, registerToolHandler('pdf_search', args => manager.search(args)));
 
     server.registerTool('pdf_search_documents', {
         title: 'Search across open PDFs',
@@ -308,7 +401,7 @@ export function createServer(manager) {
         inputSchema: SearchDocumentsSchema,
         outputSchema: OutputSchemas.pdf_search_documents,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_search_documents', args => manager.searchDocuments(args)));
+    }, registerToolHandler('pdf_search_documents', args => manager.searchDocuments(args)));
 
     server.registerTool('pdf_search_folder', {
         title: 'Search local folder of PDFs',
@@ -316,7 +409,7 @@ export function createServer(manager) {
         inputSchema: SearchFolderSchema,
         outputSchema: OutputSchemas.pdf_search_folder,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_search_folder', args => manager.searchFolder(args)));
+    }, registerToolHandler('pdf_search_folder', args => manager.searchFolder(args)));
 
     server.registerTool('pdf_get_pages', {
         title: 'Get PDF page elements',
@@ -324,7 +417,7 @@ export function createServer(manager) {
         inputSchema: GetPagesSchema,
         outputSchema: OutputSchemas.pdf_get_pages,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_get_pages', args => manager.getPages(args)));
+    }, registerToolHandler('pdf_get_pages', args => manager.getPages(args)));
 
     server.registerTool('pdf_get_element', {
         title: 'Get PDF element',
@@ -332,7 +425,7 @@ export function createServer(manager) {
         inputSchema: GetElementSchema,
         outputSchema: OutputSchemas.pdf_get_element,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_get_element', args => manager.getElement(args)));
+    }, registerToolHandler('pdf_get_element', args => manager.getElement(args)));
 
     server.registerTool('pdf_render_page', {
         title: 'Render PDF page',
@@ -340,7 +433,7 @@ export function createServer(manager) {
         inputSchema: RenderPageSchema,
         outputSchema: OutputSchemas.pdf_render_page,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_render_page', args => manager.renderPage(args), { assetResult: true }));
+    }, registerToolHandler('pdf_render_page', args => manager.renderPage(args), { assetResult: true }));
 
     server.registerTool('pdf_verify_claim', {
         title: 'Verify claim against cited PDF elements',
@@ -348,7 +441,7 @@ export function createServer(manager) {
         inputSchema: VerifyClaimSchema,
         outputSchema: OutputSchemas.pdf_verify_claim,
         annotations: READ_ONLY,
-    }, toolHandler('pdf_verify_claim', args => manager.verifyClaim(args)));
+    }, registerToolHandler('pdf_verify_claim', args => manager.verifyClaim(args)));
 
     server.registerTool('pdf_close', {
         title: 'Close PDF document',
@@ -356,7 +449,7 @@ export function createServer(manager) {
         inputSchema: CloseSchema,
         outputSchema: OutputSchemas.pdf_close,
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
-    }, toolHandler('pdf_close', args => manager.closeDocument(args)));
+    }, registerToolHandler('pdf_close', args => manager.closeDocument(args)));
 
     server.registerResource('pdf-decompiler-generation-resource',
         new ResourceTemplate('pdf-decompiler://document/{documentId}/{extractionFingerprint}/{kind}/{id}', { list: undefined }),

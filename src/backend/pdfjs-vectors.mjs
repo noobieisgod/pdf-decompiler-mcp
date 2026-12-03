@@ -107,10 +107,30 @@ function decodeFlatDrawPath(pendingPaths, flat, ctm, isFilled, isStroked) {
     if (!flat || !flat.length) return;
     let idx = 0;
     let subpath = [];
+    let subpathStart = null;
+    let hadCurveInSubpath = false;
 
     const finishSubpath = closed => {
-        if (subpath.length >= 2) emitSubpath(pendingPaths, subpath, closed, isFilled, isStroked);
+        if (subpath.length >= 2) {
+            emitSubpath(pendingPaths, subpath, closed && !hadCurveInSubpath, isFilled, isStroked);
+        }
+        if (closed && hadCurveInSubpath && subpathStart && subpath.length >= 1) {
+            const last = subpath[subpath.length - 1];
+            if (Math.abs(last[0] - subpathStart[0]) > 0.5 || Math.abs(last[1] - subpathStart[1]) > 0.5) {
+                pendingPaths.push({
+                    box: [
+                        Math.min(last[0], subpathStart[0]),
+                        Math.min(last[1], subpathStart[1]),
+                        Math.max(last[0], subpathStart[0]),
+                        Math.max(last[1], subpathStart[1]),
+                    ],
+                    isRectangle: false,
+                });
+            }
+        }
         subpath = [];
+        subpathStart = null;
+        hadCurveInSubpath = false;
     };
 
     while (idx < flat.length) {
@@ -118,14 +138,19 @@ function decodeFlatDrawPath(pendingPaths, flat, ctm, isFilled, isStroked) {
         if (op === DRAW_MOVE_TO) {
             finishSubpath(false);
             const pt = applyCtm(ctm, flat[idx++], flat[idx++]);
+            subpathStart = pt;
             subpath.push(pt);
         } else if (op === DRAW_LINE_TO) {
             const pt = applyCtm(ctm, flat[idx++], flat[idx++]);
+            if (!subpathStart) subpathStart = pt;
             subpath.push(pt);
         } else if (op === DRAW_CURVE_TO) {
             const p1 = applyCtm(ctm, flat[idx++], flat[idx++]);
             const p2 = applyCtm(ctm, flat[idx++], flat[idx++]);
             const p3 = applyCtm(ctm, flat[idx++], flat[idx++]);
+            if (subpath.length >= 2) {
+                emitSubpath(pendingPaths, subpath, false, isFilled, isStroked);
+            }
             if (subpath.length) {
                 const p0 = subpath[subpath.length - 1];
                 pendingPaths.push({
@@ -134,10 +159,14 @@ function decodeFlatDrawPath(pendingPaths, flat, ctm, isFilled, isStroked) {
                     isRectangle: false,
                 });
             }
+            hadCurveInSubpath = true;
             subpath = [p3];
         } else if (op === DRAW_QUAD_TO) {
             const p1 = applyCtm(ctm, flat[idx++], flat[idx++]);
             const p2 = applyCtm(ctm, flat[idx++], flat[idx++]);
+            if (subpath.length >= 2) {
+                emitSubpath(pendingPaths, subpath, false, isFilled, isStroked);
+            }
             if (subpath.length) {
                 const p0 = subpath[subpath.length - 1];
                 pendingPaths.push({
@@ -146,6 +175,7 @@ function decodeFlatDrawPath(pendingPaths, flat, ctm, isFilled, isStroked) {
                     isRectangle: false,
                 });
             }
+            hadCurveInSubpath = true;
             subpath = [p2];
         } else if (op === DRAW_CLOSE_PATH) {
             finishSubpath(true);
@@ -154,6 +184,10 @@ function decodeFlatDrawPath(pendingPaths, flat, ctm, isFilled, isStroked) {
         }
     }
     finishSubpath(false);
+}
+
+function isMatrixLike(value) {
+    return (Array.isArray(value) || ArrayBuffer.isView(value)) && value.length >= 6;
 }
 
 export async function extractPdfjsPageVectors(pdfjsPage, viewport, maxVectors = MAX_PAGE_VECTORS) {
@@ -173,14 +207,14 @@ export async function extractPdfjsPageVectors(pdfjsPage, viewport, maxVectors = 
     let pendingPaths = [];
     let fillIsWhite = false;
     let strokeIsWhite = false;
+    let fillTransparent = false;
+    let strokeTransparent = false;
 
     const flushPending = (isStroked, isFilled) => {
         if (!pendingPaths.length) return true;
-        if (!isStroked && isFilled && fillIsWhite) {
-            pendingPaths = [];
-            return true;
-        }
-        if (isStroked && !isFilled && strokeIsWhite) {
+        const effectiveStroked = isStroked && !strokeIsWhite && !strokeTransparent;
+        const effectiveFilled = isFilled && !fillIsWhite && !fillTransparent;
+        if (!effectiveStroked && !effectiveFilled) {
             pendingPaths = [];
             return true;
         }
@@ -189,37 +223,67 @@ export async function extractPdfjsPageVectors(pdfjsPage, viewport, maxVectors = 
             if (!Number.isFinite(l) || !Number.isFinite(t) || !Number.isFinite(r) || !Number.isFinite(b)) continue;
             if (r - l < 0.05 && b - t < 0.05) continue;
             if (vectors.length >= maxVectors) return false;
-            vectors.push([l, t, r, b, isStroked, p.isRectangle]);
+            vectors.push([l, t, r, b, effectiveStroked, p.isRectangle]);
         }
         pendingPaths = [];
         return true;
+    };
+
+    const pushState = () => stack.push({
+        ctm: [...ctm],
+        fillIsWhite,
+        strokeIsWhite,
+        fillTransparent,
+        strokeTransparent,
+    });
+    const popState = () => {
+        const prev = stack.pop();
+        if (prev) {
+            ctm = prev.ctm;
+            fillIsWhite = prev.fillIsWhite;
+            strokeIsWhite = prev.strokeIsWhite;
+            fillTransparent = prev.fillTransparent;
+            strokeTransparent = prev.strokeTransparent;
+        }
     };
 
     for (let i = 0; i < fnArray.length; i += 1) {
         const fn = fnArray[i];
         const args = argsArray[i];
 
-        if (fn === OPS.save) {
-            stack.push({ ctm: [...ctm], fillIsWhite, strokeIsWhite });
-        } else if (fn === OPS.restore) {
-            const prev = stack.pop();
-            if (prev) {
-                ctm = prev.ctm;
-                fillIsWhite = prev.fillIsWhite;
-                strokeIsWhite = prev.strokeIsWhite;
+        if (fn === OPS.save || fn === OPS.beginGroup) {
+            pushState();
+        } else if (fn === OPS.restore || fn === OPS.endGroup || fn === OPS.paintFormXObjectEnd) {
+            popState();
+        } else if (fn === OPS.paintFormXObjectBegin) {
+            pushState();
+            if (Array.isArray(args) && isMatrixLike(args[0])) {
+                ctm = multiplyCtm(ctm, args[0]);
             }
-        } else if (fn === OPS.transform && Array.isArray(args) && args.length >= 6) {
+        } else if (fn === OPS.transform && isMatrixLike(args)) {
             ctm = multiplyCtm(ctm, args);
+        } else if (fn === OPS.setFillTransparent) {
+            fillTransparent = true;
+        } else if (fn === OPS.setStrokeTransparent) {
+            strokeTransparent = true;
         } else if (fn === OPS.setFillRGBColor) {
+            fillTransparent = false;
             fillIsWhite = isWhiteRgbArg(args);
         } else if (fn === OPS.setFillGray && args) {
+            fillTransparent = false;
             fillIsWhite = Number(args[0]) >= 0.98;
         } else if (fn === OPS.setFillCMYKColor && args) {
+            fillTransparent = false;
             fillIsWhite = args[0] <= 0.02 && args[1] <= 0.02 && args[2] <= 0.02 && args[3] <= 0.02;
         } else if (fn === OPS.setStrokeRGBColor) {
+            strokeTransparent = false;
             strokeIsWhite = isWhiteRgbArg(args);
         } else if (fn === OPS.setStrokeGray && args) {
+            strokeTransparent = false;
             strokeIsWhite = Number(args[0]) >= 0.98;
+        } else if (fn === OPS.setStrokeCMYKColor && args) {
+            strokeTransparent = false;
+            strokeIsWhite = args[0] <= 0.02 && args[1] <= 0.02 && args[2] <= 0.02 && args[3] <= 0.02;
         } else if (fn === OPS.constructPath && Array.isArray(args)) {
             const paintOp = args[0];
             const coords = args[1];

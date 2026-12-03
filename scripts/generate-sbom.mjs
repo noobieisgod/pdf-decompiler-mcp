@@ -10,6 +10,7 @@ for (const [location, metadata] of Object.entries(lock.packages)) {
     if (!location || !location.startsWith('node_modules/')) continue;
     const installed = await fs.readFile(path.join(location, 'package.json'), 'utf8').then(JSON.parse, () => null);
     if (!installed) continue;
+    const encodedName = installed.name.split('/').map(encodeURIComponent).join('/');
     packages.push({
         SPDXID: `SPDXRef-Package-${packages.length + 1}`,
         name: installed.name,
@@ -18,7 +19,7 @@ for (const [location, metadata] of Object.entries(lock.packages)) {
         filesAnalyzed: false,
         licenseConcluded: installed.license || metadata.license || 'NOASSERTION',
         licenseDeclared: installed.license || metadata.license || 'NOASSERTION',
-        externalRefs: [{ referenceCategory: 'PACKAGE-MANAGER', referenceType: 'purl', referenceLocator: `pkg:npm/${encodeURIComponent(installed.name)}@${installed.version}` }],
+        externalRefs: [{ referenceCategory: 'PACKAGE-MANAGER', referenceType: 'purl', referenceLocator: `pkg:npm/${encodedName}@${installed.version}` }],
     });
 }
 const document = {
