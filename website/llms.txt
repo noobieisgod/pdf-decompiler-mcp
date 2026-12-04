@@ -49,7 +49,8 @@ npx -y pdf-decompiler mcp --allow-root /path/to/pdfs
 - Stage 1 (0-1 ms, offline): Resolves canonical `elementIds`, enforces table unit scale (`thousands`/`millions`/`billions`) with EPS/per-share/ratio row exemption, parses accounting negatives `(15.0)`, checks currencies, validates years, checks negation polarity, and checks derived math (`sum`, `difference`, `ratio`, `share_percent`, `pct_change`).
 - Stage 2 (explicit opt-in only): Supports TypeSafe AI `Jev` (`TYPESAFE_API_KEY`), `gemini-decisions`, and `openai-compat`. `provider: "auto"` stays offline deterministic unless `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` or `--allow-remote-verify` is set.
 - Attestation & Harness Enforcement: Domain-separated HMAC-SHA256 verified offline via `verifyAttestation()` (`pdf-decompiler/verify`), `pdf-decompiler gate`, or `examples/hooks/verify-claims-hook.mjs`.
-- Controlled 12-case benchmark: 12/12 (100% precision and recall; 5/8 traps short-circuited locally in 0-1 ms).
+- Two-stage development suite: 12/12 correct with the optional Jev reviewer. Offline table stress test: 1/9 true claims supported and 2/11 false or unsubstantiated claims incorrectly supported. See `docs/CLAIM-BINDING-EVALUATION.md`.
+- Scientific PDF localization: on 24 held-out SciEGQA papers, the top Decompiler citation found 1 compact region and a PyMuPDF caption-linked baseline found 11. See `docs/SCIEGQA-LOCALIZATION.md`.
 
 ## Website Pages
 

@@ -5,18 +5,18 @@
 [![Node.js](https://img.shields.io/badge/Node.js-22%20%7C%2024-green.svg)](package.json)
 [![Docs](https://img.shields.io/badge/Docs-Website-slate.svg)](https://noobieisgod.github.io/pdf-decompiler-mcp/)
 
-PDF Decompiler is a local-first PDF CLI, MCP server, and Agent Skill for AI agents (Claude Code, Codex, Claude Desktop, Cursor, Windsurf, VS Code, and Antigravity). It gives agents cited BM25 and hybrid search, table extraction that keeps units and headers intact, cropped page renders, local OCR, and optional claim verification. Everything runs locally on CPU under an Apache-2.0 license.
+PDF Decompiler is an Apache-2.0 PDF CLI and MCP server for retrieving and inspecting source evidence. It gives agents cited search, structured tables, cropped page renders, and local OCR. Extraction and retrieval run on CPU. Claim verification can use an optional remote reviewer.
 
 ![PDF Decompiler walkthrough](docs/assets/demo-walkthrough.gif)
 
 ![Cropped visual proof showing table unit headers and year columns](docs/assets/demo-crop-proof.png)
 *Cropping the exact table region lets an agent inspect `(in millions)` vs `(in thousands)` unit notes, negative parentheses, and aligned year columns that flat text extraction often detaches.*
 
-## Why this exists
+## Research use
 
-Dumping a 100-page 10-K filing or hardware manual into an LLM context window is expensive and brittle. Plain `pdftotext`-style dumps burn tens of thousands of tokens, scramble two-column prose into interleaved sentences, and strip the small `(in thousands)` note sitting three lines above a financial table. Once a number loses its column header or scale factor, the model guesses, and usually sounds confident while doing it.
+Use PDF Decompiler to inspect the page behind an extracted value, preserve the table headers that give a value meaning, or compare a candidate evidence crop with the full page. Citations carry a physical page number, bounding box, and canonical document, extraction, and element identifiers for replay.
 
-Instead of feeding whole PDFs into prompts, PDF Decompiler indexes pages locally, returns compact element citations (`documentId`, `extractionFingerprint`, `elementId`, page number, and bounding box), and lets the agent pull only the paragraphs, table slices, or cropped PNGs it actually needs.
+The [research evaluation](docs/SCIEGQA-LOCALIZATION.md) includes a reproducible comparison of top-ranked crops and full-page baselines on held-out scientific papers. It reports wrong-page retrieval, incomplete crops, and image payload sizes separately. Check the original page when a crop omits labels, operands, or units.
 
 ## Quick start
 
@@ -97,13 +97,13 @@ Stage 2 is strictly opt-in. Leaving `provider: "auto"` stays completely offline 
 
 Every verdict can be signed with a domain-separated HMAC-SHA256 attestation (`pdf-decompiler/verify` exports `verifyAttestation()`). You can enforce those attestations in CI or an agent stop hook using [examples/hooks/verify-claims-hook.mjs](examples/hooks/verify-claims-hook.mjs) or `pdf-decompiler gate`, failing closed on missing keys, tampered claims, or any verdict other than `"supported"`.
 
-On the 12-case benchmark in [docs/VERIFICATION-BENCHMARK.md](docs/VERIFICATION-BENCHMARK.md) (4 positive controls and 8 adversarial traps covering wrong years, wrong units, wrong scopes, sign flips, swapped entities, and miscomputed ratios), the gate scored 12/12 precision and recall.
+On the [12-case development suite](docs/VERIFICATION-BENCHMARK.md), offline checks rejected five of eight negative controls. With the optional Jev reviewer, the pipeline correctly classified all 12 controls. A separate [20-claim table stress test](docs/CLAIM-BINDING-EVALUATION.md) found false support on two unsupported claims and false rejection of several true claims. Check row, year, and entity binding in the cited source before relying on an offline verdict.
 
 ## Architecture, OCR, and licensing
 
 PDF Decompiler uses Chromium PDFium WASM (`@hyzyla/pdfium`, MIT/BSD-3-Clause) paired with lazy PDF.js (`Apache-2.0`) vector path extraction. We moved off MuPDF in v4 so the runtime has zero AGPL/GPL dependencies (`npm run license:check` enforces permissive dependencies across the tree).
 
-Moving away from MuPDF did not cost extraction accuracy. On the frozen 90-PDF blind held-out olmOCR split (421 checks), v4 PDFium + PDF.js beat v3.3 MuPDF across the board: `50.8% -> 53.2%` overall micro accuracy, `57.1% -> 62.7%` on multi-column pages, and `54.8% -> 56.7%` on tables.
+On the repository's frozen 90-PDF olmOCR split (421 checks), overall micro accuracy was 53.2% for v4 and 50.8% for the v3.3 baseline. See the [extraction baseline](docs/EXTRACTION-BASELINE.md) for the corpus, configuration, and limitations.
 
 For scanned pages, PDF Decompiler defaults to the Tesseract CLI when present on your system. If you want zero-Python pure-Node ONNX PP-OCR instead, install the optional peer dependency and fetch the pinned SHA-256 verified PP-OCRv5 models:
 

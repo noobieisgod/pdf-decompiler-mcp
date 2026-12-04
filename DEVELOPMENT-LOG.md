@@ -1,5 +1,11 @@
 # Development Log
 
+## 2026-12-04 — Scientific evidence localization and claim binding (OpenAI Codex, GPT-6)
+
+- Measured production extraction and search at `75041d0103f7a9566986239f81ecddd78b8c1054` via actual MCP stdio. Froze development and disjoint 24-paper validation cases from SciEGQA `9bdca77`. A caption-linked PyMuPDF baseline passed geometric compact localization on 11/24 compared with 1/24 for Decompiler. Rendering at one common pixel ceiling and masking output origin for a separate six-case audit revealed that captions or nearby prose can support an answer while missing a reference region. [Protocol, results and commands](docs/SCIEGQA-LOCALIZATION.md)
+- Replayed 20 independently source-checked claims against the repository's sample annual report with the offline verifier. It supported 1/9 true claims and incorrectly supported 2/11 others. Recognizing currency codes in table scale declarations fixed valid scale cases but raised false supports to 7/11. Rejected the scale-only change because it exposes unresolved metric/year/sign binding failures. [Fixture, claims and command](docs/CLAIM-BINDING-EVALUATION.md)
+- Retained source keys, hashes, predictions, the rejected patch, and separately collected outreach candidates under ignored `artifacts/research-impact-2026-12-04/`. The studies give no evidence of external adoption and do not change runtime behavior.
+
 Chronological record of substantive autonomous engineering sessions across agents. Every entry must identify the agent, model, commits, experiments, validation, rejected approaches, blockers, and recommended next action.
 
 ---

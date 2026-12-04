@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Verifiable Claim Gate (pdf_verify_claim) | PDF Decompiler</title>
-  <meta name="description" content="How pdf_verify_claim prevents numeric hallucinations in AI PDF workflows using Stage 1 local deterministic checks, opt-in Stage 2 TypeSafe AI Jev, HMAC-SHA256 attestations, and stop hooks.">
+  <meta name="description" content="Screen numeric claims against PDF citations with local checks, an optional reviewer, and signed verdicts. See the reproducible table stress test and its limitations.">
   <link rel="canonical" href="https://noobieisgod.github.io/pdf-decompiler-mcp/claim-gate.html">
   <meta property="og:title" content="Verifiable Claim Gate (pdf_verify_claim) | PDF Decompiler">
   <meta property="og:description" content="Two-stage claim verification against canonical PDF elements with 0-1 ms local checks, opt-in TypeSafe AI Jev, and offline HMAC-SHA256 attestation enforcement.">
@@ -222,8 +222,9 @@ npx -y pdf-decompiler gate \
     <section class="band band-slate" aria-labelledby="benchmark-heading">
       <div class="container">
         <div class="section-header">
-          <h2 id="benchmark-heading">Controlled 12-case Claim Gate benchmark</h2>
-          <p>Evaluated across 4 positive controls and 8 adversarial traps (<code>docs/VERIFICATION-BENCHMARK.md</code>). Result: <code>12 / 12</code> (100% precision and recall, 0 false accepts).</p>
+          <h2 id="benchmark-heading">Claim verification evaluations</h2>
+          <p>A <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/CLAIM-BINDING-EVALUATION.md">20-claim table stress test</a> found two false supports and six false contradictions in the offline check. Inspect the row, year and scale in the source. Signed verdicts attest to the result the verifier returned.</p>
+          <p>The earlier two-stage development suite below correctly classified all 12 controls, including seven that reached the optional Jev reviewer.</p>
         </div>
 
         <div class="table-wrap">

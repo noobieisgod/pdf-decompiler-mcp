@@ -43,10 +43,10 @@
     "mainEntity": [
       {
         "@type": "Question",
-        "name": "How does PDF Decompiler prevent PDF number hallucinations?",
+        "name": "How can I check a number against its source?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Every retrieved paragraph and table attaches canonical element IDs, bounding boxes, and verbatim table unit headers (such as in millions or in thousands). Before presenting a figure, agents can call pdf_verify_claim to run Stage 1 deterministic checks on years, currency, accounting negatives, table scale, and derived math, plus an optional Stage 2 decision model, producing an HMAC-SHA256 signed attestation."
+          "text": "Use citation bounding boxes to inspect the text, table or figure. The local claim gate screens for numeric and lexical matches and can flag unit, year and sign mismatches. Check the cited source for the correct row, year and entity."
         }
       },
       {
@@ -62,7 +62,7 @@
         "name": "How is PDF Decompiler different from pypdf or PyMuPDF?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "pypdf and PyMuPDF are low-level parsing libraries; PyMuPDF also uses AGPL licensing for its core engine unless commercially licensed. PDF Decompiler is 100% Apache-2.0 (Chromium PDFium WASM plus PDF.js), adds token-budgeted MCP retrieval with generation-bound element citations, preserves table unit headers, includes a cryptographic claim gate, and scores 53.2% vs 50.8% micro accuracy against MuPDF on the blind 90-PDF olmOCR split."
+          "text": "PDF Decompiler packages search, bounded retrieval and generation-bound citations as an MCP workflow. PyMuPDF provides native text, geometry and rendering APIs that can be used to build evidence retrieval pipelines. The research evaluation compares these approaches on scientific papers."
         }
       },
       {
@@ -98,6 +98,7 @@
       </a>
       <nav class="site-nav" aria-label="Primary navigation">
         <a href="./" aria-current="page">Overview</a>
+        <a href="#research">Research</a>
         <a href="./mcp-setup.html">MCP Setup</a>
         <a href="./claim-gate.html">Claim Gate</a>
         <a href="https://github.com/noobieisgod/pdf-decompiler-mcp">GitHub</a>
@@ -111,9 +112,9 @@
     <section class="band-hero" aria-labelledby="hero-title">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <h1 id="hero-title">Stop agents from misreading PDFs.</h1>
+          <h1 id="hero-title">Inspect the source behind a PDF answer.</h1>
           <p>
-            Extract coordinate-cited text, tables with verbatim unit headers, and clipped visual proofs locally on CPU under Apache-2.0. Search 100-page filings within strict token budgets and verify numeric claims against source elements before your agent answers.
+            Search a PDF locally, then retrieve the cited text, table slice, or figure crop. Each citation identifies the physical page and source bounds so you can check the evidence.
           </p>
           <div class="btn-row">
             <a class="btn btn-primary" href="#quickstart">Quickstart Guide</a>
@@ -436,70 +437,30 @@ npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 millio
       </div>
     </section>
 
-    <section class="band band-white" aria-labelledby="benchmarks-heading">
+    <section class="band band-white" id="research" aria-labelledby="benchmarks-heading">
       <div class="container">
         <div class="section-header">
-          <h2 id="benchmarks-heading">Measured benchmarks</h2>
-          <p>Evaluated on frozen repository test splits and reproducible verification harnesses.</p>
+          <h2 id="benchmarks-heading">Research evaluations</h2>
+          <p>Reproduce where citations support an answer and where the source check breaks down.</p>
         </div>
 
-        <div class="metrics-grid">
-          <div class="metric-card">
-            <div class="metric-value">53.2%</div>
-            <p class="metric-label">Held-out olmOCR micro accuracy (vs 50.8% MuPDF baseline)</p>
-          </div>
-          <div class="metric-card">
-            <div class="metric-value">12/12</div>
-            <p class="metric-label">Claim Gate precision and recall across adversarial traps</p>
-          </div>
-          <div class="metric-card">
-            <div class="metric-value">0</div>
-            <p class="metric-label">AGPL or GPL dependencies in extraction or rendering</p>
-          </div>
-          <div class="metric-card">
-            <div class="metric-value">30.6 MB</div>
-            <p class="metric-label">Desktop bundle footprint (pure CPU, no native bloat)</p>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Evaluation</th>
-                <th>PDF Decompiler v4.0.1</th>
-                <th>v3.3 MuPDF Baseline</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Blind held-out olmOCR split (90 PDFs, 421 checks)</td>
-                <td><span class="badge-pass">53.2% micro</span></td>
-                <td>50.8% micro</td>
-                <td>+2.4 pp overall; multi-column 62.7% vs 57.1% (+5.6 pp); tables 56.7% vs 54.8% (+1.9 pp).</td>
-              </tr>
-              <tr>
-                <td>Claim Gate suite (4 positive controls, 8 traps)</td>
-                <td><span class="badge-pass">12 / 12 (100%)</span></td>
-                <td>Not included</td>
-                <td>5 of 8 traps short-circuited locally in 0 to 1 ms (0 API tokens); 3 semantic traps resolved via Stage 2 <code>jev-1.14.0</code>.</td>
-              </tr>
-              <tr>
-                <td>License and runtime footprint</td>
-                <td><span class="badge-pass">Apache-2.0 (30.6 MB)</span></td>
-                <td>AGPL core</td>
-                <td>Chromium PDFium WASM + PDF.js on Node.js 22 / 24 CPU; optional ONNX PP-OCRv5 keeps ~293 MB out of default install.</td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="faq-grid">
+          <article class="faq-card">
+            <h3>Find and inspect figure evidence</h3>
+            <p>On 24 held-out SciEGQA papers, Decompiler's top citation localized 1 compact region. A caption-linked PyMuPDF baseline localized 11. Manual review found cases where a caption answered the question and cases where a tight crop lost the caption.</p>
+            <p><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/SCIEGQA-LOCALIZATION.md">SciEGQA comparison and reproduction</a></p>
+          </article>
+          <article class="faq-card">
+            <h3>Check row, year and scale</h3>
+            <p>On a 20-claim stress test, the offline check accepted 1 of 9 true claims and 2 of 11 unsupported claims. A scale-only fix recovered true claims and increased false support. The source tables and exact test claims are available to replay.</p>
+            <p><a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/CLAIM-BINDING-EVALUATION.md">Table claim audit and reproduction</a></p>
+          </article>
         </div>
 
         <p class="small muted">
-          Inspect methodology and reproduction scripts in
-          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/EXTRACTION-BASELINE.md">Extraction Baseline</a>,
-          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/VERIFICATION-BENCHMARK.md">Verification Benchmark</a>, and
-          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/BENCHMARKING.md">Benchmarking Rules</a>.
+          Reproduce a citation and crop with the
+          <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/examples/demo-verified-citations.mjs">offline sample report demo</a>.
+          Browse the <a href="https://github.com/noobieisgod/pdf-decompiler-mcp/blob/main/docs/EXTRACTION-BASELINE.md">historical extraction results</a>.
         </p>
       </div>
     </section>
@@ -512,8 +473,8 @@ npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 millio
 
         <div class="faq-grid">
           <article class="faq-card">
-            <h3>How does PDF Decompiler prevent PDF number hallucinations?</h3>
-            <p>Every search hit and page read attaches canonical element IDs, displayed-page bounding boxes, and verbatim table context (title, headers, and unit notes like <code>(in millions)</code>). Agents can verify draft claims through <code>pdf_verify_claim</code>, which runs deterministic Stage 1 math, unit, year, and sign checks locally and emits an HMAC-SHA256 signed attestation that a stop hook or CI gate can enforce before output reaches a user.</p>
+            <h3>How can I check a number against its source?</h3>
+            <p>Use citation bounding boxes to inspect the text, table or figure. The local claim gate screens for numeric and lexical matches and can flag unit, year and sign mismatches. Check the cited source for the correct row, year and entity.</p>
           </article>
 
           <article class="faq-card">
@@ -523,7 +484,7 @@ npx -y pdf-decompiler verify report.pdf --claim "FY2025 revenue was $42.5 millio
 
           <article class="faq-card">
             <h3>How is PDF Decompiler different from pypdf or PyMuPDF?</h3>
-            <p>pypdf and PyMuPDF are parsing libraries rather than bounded MCP retrieval servers, and PyMuPDF's core engine carries AGPL licensing unless you buy a commercial license. PDF Decompiler is 100% Apache-2.0 (PDFium WASM + PDF.js), ships token-budgeted MCP tools with generation-bound citations and visual proof crops, includes the Claim Gate, and improved blind held-out olmOCR micro accuracy over MuPDF from 50.8% to 53.2%.</p>
+            <p>PDF Decompiler packages search, bounded retrieval and generation-bound citations as an MCP workflow. PyMuPDF provides native text, geometry and rendering APIs that can be used to build evidence retrieval pipelines. The research evaluation compares these approaches on scientific papers.</p>
           </article>
 
           <article class="faq-card">
