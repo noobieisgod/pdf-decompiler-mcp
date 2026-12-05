@@ -50,6 +50,7 @@ npx -y pdf-decompiler mcp --allow-root /path/to/pdfs
 - Stage 2 (explicit opt-in only): Supports TypeSafe AI `Jev` (`TYPESAFE_API_KEY`), `gemini-decisions`, and `openai-compat`. `provider: "auto"` stays offline deterministic unless `PDF_DECOMPILER_VERIFY_ALLOW_REMOTE=1` or `--allow-remote-verify` is set.
 - Attestation & Harness Enforcement: Domain-separated HMAC-SHA256 verified offline via `verifyAttestation()` (`pdf-decompiler/verify`), `pdf-decompiler gate`, or `examples/hooks/verify-claims-hook.mjs`.
 - Two-stage development suite: 12/12 correct with the optional Jev reviewer. Offline table stress test: 1/9 true claims supported and 2/11 false or unsubstantiated claims incorrectly supported. See `docs/CLAIM-BINDING-EVALUATION.md`.
+- Given-evidence FinDVer diagnostic on 24 numeric claims: offline verifier accepted 3/12 true and 9/12 false. See the FinDVer section of `docs/CLAIM-BINDING-EVALUATION.md`.
 - Scientific PDF localization: on 24 held-out SciEGQA papers, the top Decompiler citation found 1 compact region and a PyMuPDF caption-linked baseline found 11. See `docs/SCIEGQA-LOCALIZATION.md`.
 
 ## Website Pages

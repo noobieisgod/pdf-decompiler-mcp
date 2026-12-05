@@ -1,5 +1,10 @@
 # Development Log
 
+## 2026-12-05 — FinDVer numeric claims with supplied evidence (OpenAI Codex, GPT-6)
+
+- Tested `runDeterministicVerification` at `be8d2890498ea04677b583593c153ebde645e0d9` on a frozen, report-distinct slice of the authors' `numeric` split, pinned at `e8bb237def4ce555a606a45edba22666e31df248`. On 24 claims the checker accepted 3/12 true and 9/12 false. The supplied-evidence setup bypassed PDF extraction, citation resolution and the remote reviewer.
+- All nine false accepts were attributed to derived arithmetic. Public SEC filings independently confirmed the source values in four reviewed cases. An exploratory abstention on accepted derived claims prevented all false accepts in this slice, and reduced true acceptances to 1/12. Keep as a diagnostic pending a source-bound alternative and fresh validation. [Reproduction and results](docs/CLAIM-BINDING-EVALUATION.md#findver-given-evidence-diagnostic)
+
 ## 2026-12-04 — Scientific evidence localization and claim binding (OpenAI Codex, GPT-6)
 
 - Measured production extraction and search at `75041d0103f7a9566986239f81ecddd78b8c1054` via actual MCP stdio. Froze development and disjoint 24-paper validation cases from SciEGQA `9bdca77`. A caption-linked PyMuPDF baseline passed geometric compact localization on 11/24 compared with 1/24 for Decompiler. Rendering at one common pixel ceiling and masking output origin for a separate six-case audit revealed that captions or nearby prose can support an answer while missing a reference region. [Protocol, results and commands](docs/SCIEGQA-LOCALIZATION.md)

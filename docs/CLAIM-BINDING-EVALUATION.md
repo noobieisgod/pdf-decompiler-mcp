@@ -68,3 +68,39 @@ node scripts/benchmark-claim-binding.mjs
 ```
 
 To reproduce the rejected candidate in a disposable checkout, replace the `\s+` immediately before the scale capture group in `UNIT_NOTE_SCALE_PATTERN` with `\s+(?:(?:USD|EUR|GBP|JPY)\s+)?` in `src/verify/deterministic.mjs`, and rerun the same command. Inspect [the source report](../evaluation/samples/sample-annual-report.pdf) on physical pages 6 and 14 for the table scopes and units.
+
+## FinDVer given-evidence diagnostic
+
+The offline verifier accepted **3 of 12** true claims and **9 of 12** false claims when given the benchmark authors' annotated text excerpts. All nine false acceptances had a derived arithmetic match. This evaluates the deterministic function given evidence, with PDF parsing, retrieval, table metadata, and the remote reviewer outside the test.
+
+The source was the `numeric` subset of [FinDVer](https://aclanthology.org/2024.emnlp-main.818/) at the authors' release [`e8bb237`](https://github.com/yilunzhao/FinDVer/tree/e8bb237def4ce555a606a45edba22666e31df248). SHA-256 ordered case IDs within their official splits. Four development claims came from `testmini`. A separate 24-claim sample used 12 per true/false class from the official test split, with one claim per report and development reports excluded. The Agilent report inspected to check the schema was also excluded. Sampling, metrics, controls and selection code were frozen before opening individual test labels or outcomes. The software under evaluation was [revision `be8d289`](https://github.com/noobieisgod/pdf-decompiler-mcp/commit/be8d2890498ea04677b583593c153ebde645e0d9).
+
+| Method and reference class | Accept | Oppose | Abstain | Error |
+| --- | ---: | ---: | ---: | ---: |
+| Decompiler offline, true | 3 | 1 | 8 | 0 |
+| Decompiler offline, false | 9 | 1 | 2 | 0 |
+| Literal numeral match, true | 2 | 0 | 10 | 0 |
+| Literal numeral match, false | 0 | 0 | 12 | 0 |
+
+The literal control accepts only when all normalized numerals appearing in the claim also occur in the same annotated source chunks. It performs no arithmetic or semantic checks. An always-abstain control would have 12 abstentions in each class. An exploratory rule to abstain whenever an accepted claim relied on derived arithmetic changed the verifier to 1 true acceptance and 0 false acceptances on these same 24 cases. It retained one false opposition and was assessed after seeing the results. The small test does not establish the safety of direct matches or the effectiveness of that change on new claims.
+
+### Filing checks
+
+Recomputation from the annotated excerpts and original SEC filings confirmed the cases below. The aggregate table uses the unmodified official labels.
+
+- `numeric-test-277`: Capital expenditure went from approximately USD 82,000 to USD 62,000. The relative decrease from the filed amounts is 24.39%. The verifier abstained. [Integrated BioPharma SEC filing](https://www.sec.gov/Archives/edgar/data/1016504/000143774924003756/inbp20231231_10q.htm)
+- `numeric-test-403`: Non-operating income went from USD 16,134,963 to USD 9,302,631. The signed change is negative USD 6,832,332. The benchmark labels the unsigned positive amount false. The absolute difference has the same magnitude, so the wording admits an alternate interpretation. The verifier attributed its acceptance to a sum. [Perception Capital SEC filing](https://www.sec.gov/Archives/edgar/data/1870143/000121390024035065/ea0203274-10k_percept4.htm)
+- `numeric-test-418`: Derivative liabilities went from USD 1,233,679 to USD 2,166,112. The increase rounds to 75.58%, and the verifier accepted 76.12%. The code's 1% relative tolerance for such a comparison is wider than the stated precision. [SEC filing](https://www.sec.gov/Archives/edgar/data/1407878/000149315224011984/form10-k.htm)
+- `numeric-test-282`: The three signed cash-flow components sum to negative USD 946,352 in 2022 and negative USD 22,644 in 2023, an improvement of USD 923,708. The verifier opposed the claim by comparing the 2022 net to an operating-only amount with the opposite sign. [Xeriant SEC filing](https://www.sec.gov/Archives/edgar/data/1481504/000147793224000713/xeri_10q.htm)
+
+### Reproduce the given-evidence diagnostic
+
+Download the author revision's `data/test.json` and `data/testmini.json` into `artifacts/findver`. The stage helper checks both hashes and the optional download fetches only the selected reports. It writes the claims and annotated context IDs separately from their labels. The scorer emits the confusion counts and a per-case outcome with diagnostic codes.
+
+```sh
+python scripts/benchmark-findver-stage.py artifacts/findver --download
+node scripts/benchmark-findver.mjs artifacts/findver/dev-inputs.json artifacts/findver/dev-labels.json artifacts/findver/reports artifacts/findver/dev-results.json
+node scripts/benchmark-findver.mjs artifacts/findver/test-inputs.json artifacts/findver/test-labels.json artifacts/findver/reports artifacts/findver/test-results.json
+```
+
+This diagnostic omits the paper's explanation scoring and does not cover the author test set in full. Its class balance is by design. A follow-up verifier can be tested by binding each arithmetic operand to a metric, time, unit, and exact source location, then measuring valid coverage and erroneous acceptance on fresh reports.

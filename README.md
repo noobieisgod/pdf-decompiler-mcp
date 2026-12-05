@@ -97,7 +97,7 @@ Stage 2 is strictly opt-in. Leaving `provider: "auto"` stays completely offline 
 
 Every verdict can be signed with a domain-separated HMAC-SHA256 attestation (`pdf-decompiler/verify` exports `verifyAttestation()`). You can enforce those attestations in CI or an agent stop hook using [examples/hooks/verify-claims-hook.mjs](examples/hooks/verify-claims-hook.mjs) or `pdf-decompiler gate`, failing closed on missing keys, tampered claims, or any verdict other than `"supported"`.
 
-On the [12-case development suite](docs/VERIFICATION-BENCHMARK.md), offline checks rejected five of eight negative controls. With the optional Jev reviewer, the pipeline correctly classified all 12 controls. A separate [20-claim table stress test](docs/CLAIM-BINDING-EVALUATION.md) found false support on two unsupported claims and false rejection of several true claims. Check row, year, and entity binding in the cited source before relying on an offline verdict.
+On the [12-case development suite](docs/VERIFICATION-BENCHMARK.md), offline checks rejected five of eight negative controls. With the optional Jev reviewer, the pipeline correctly classified all 12 controls. A separate [20-claim table stress test](docs/CLAIM-BINDING-EVALUATION.md) and [FinDVer diagnostic](docs/CLAIM-BINDING-EVALUATION.md#findver-given-evidence-diagnostic) found false acceptances even with evidence supplied. Check row, year, scope, and arithmetic in the source before relying on an offline verdict.
 
 ## Architecture, OCR, and licensing
 
